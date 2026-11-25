@@ -57,7 +57,7 @@ AxcAgentEngine 能做成执行策略可插拔，是因为 Agent 的循环（ReAc
 | 对象 | 字段 | 说明 |
 | --- | --- | --- |
 | `WorkItem` | `item_id`、`flow_key`、`stage_key`、`status`、`outcome`、`closed_at`、`attributes`、`counters`、`tasks`、`timers` | `status` 只有 `open / closed`；`outcome` 是关闭时的结局键，由流程定义声明 |
-| `Task` | `task_key`、`queue_key`、`status`、`owner`、`enqueued_at`、`priority`、`result_key`、`form_values`、`timers` | `status` 只有 `waiting / owned / done / cancelled`。`done` 后保留 `owner`、`result_key`、`form_values`，作为会签投票事实 |
+| `Task` | `task_key`、`queue_key`、`status`、`owner`、`enqueued_at`、`priority`、`result_key`、`form_values`、`timers`、`last_released_by`、`last_released_at` | `status` 只有 `waiting / owned / done / cancelled`。`done` 后保留 `owner`、`result_key`、`form_values`，作为会签投票事实 |
 | `Timer` | `timer_key`、`action`、`due_at` 或 `remaining` | 有效计时有 `due_at`；暂停中的计时只有 `remaining`，没有 `due_at` |
 | `Record` | 见 3.5 | 流转日志，每次状态变化一条 |
 | `TimerCommand` | `set / pause / resume / cancel` | 见 3.6 |
@@ -83,7 +83,9 @@ AxcAgentEngine 能做成执行策略可插拔，是因为 Agent 的循环（ReAc
 | `timer_fire` | 计时 | 计时有效（3.6） | 执行该计时在当前状态中声明的原语 |
 
 - 原语前置只由引擎检查。guard 不能替代或放宽原语前置，只判断额外业务条件。
-- `submit` 后若结果去向为 `stay`，引擎为同一负责人在同一阶段创建一个新的 `owned` 任务，用于下一轮跟进。
+- `tasks` 只保存当前阶段、当前轮次任务组，历史由 Record 保存；多任务阶段保留本轮 done 任务作为汇总事实。离开阶段时取消未完成任务并记日志，再替换任务组。
+- `release` 将原负责人和释放时间写入 `last_released_by / last_released_at`，供冷却插件读取。
+- `submit` 后若结果去向为 `stay`，引擎为同一负责人在同一阶段创建一个新的 `owned` 任务，替换上一轮任务，用于下一轮跟进。
 - 跨流程（`move`、`reopen`）时，工作项的 `attributes`、`counters` 原样保留，引擎不清除；是否使用这些累计值由插件决定。
 - `reopen` 有两个入口，不在同一次调用里竞争：
   - **挽回池领取**：目标由该挽回池的 reopen 插件决定，请求中不得携带目标，携带即 `InputContractError`。
