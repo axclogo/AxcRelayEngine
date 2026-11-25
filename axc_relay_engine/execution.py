@@ -1,6 +1,4 @@
-from axc_relay_engine.contracts import (
-	Action, ActionResult, ItemPatch, PluginCall, Rejection, Target, WorkItem,
-)
+from axc_relay_engine.contracts import ActionResult, ItemPatch, PluginCall, Rejection, Target, WorkItem
 from axc_relay_engine.errors import FlowConfigError, InputContractError, PluginContractError
 from axc_relay_engine.preconditions import check_action, check_owner, rejected
 from axc_relay_engine.runtime import Calls
@@ -66,8 +64,7 @@ class Execution:
 			if stage is None:
 				self.rejection = rejected('entry.unmatched', '入口条件未命中')
 				return action
-			if stage not in flow.stages:
-				raise PluginContractError('entry returned an unknown stage')
+			self.flow_set.check_entry(flow, stage)
 			action = changed(action, target=Target(stage=stage))
 		elif primitive == 'assign':
 			task = find_task(self.item, action.task_key)

@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from axc_relay_engine.contracts import (
 	Action, ActionResult, Candidate, EngineContext, EntryMatch, IntakePlan, PickCandidate, PluginCall,
-	Primitive, Request, Target, WorkItem,
+	Primitive, Request, WorkItem,
 )
 from axc_relay_engine.errors import FlowConfigError, InputContractError, PluginContractError
 from axc_relay_engine.execution import Execution
@@ -97,10 +97,16 @@ class FlowSet:
 			if calls.requests:
 				return calls.pending()
 			if stage is not None:
-				if stage not in self._flows[key].stages:
-					raise PluginContractError('entry returned an unknown stage')
+				self.check_entry(self._flows[key], stage)
 				return EntryMatch(flow_key=key, stage_key=stage)
 		return None
+
+	@staticmethod
+	def check_entry(flow, stage):
+		key = flow.definition.flow_key
+		declared = {target.stage for target in flow.one('', 'entry').targets() if target.flow in (None, key)}
+		if stage not in declared or stage not in flow.stages:
+			raise PluginContractError('entry returned an undeclared stage')
 
 	def project(self, item, ctx=None):
 		item = self.parse(WorkItem, item)

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
 
-from axc_relay_engine import ActionResult, Actor, EngineContext, NeedModel, Timer, TimerAction, WorkItem
+from axc_relay_engine import ActionResult, Actor, NeedModel, Timer, TimerAction, WorkItem
 
 class ModelTests(unittest.TestCase):
 	def test_json_roundtrip_has_no_protocol_revision(self):

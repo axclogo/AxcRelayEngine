@@ -1,5 +1,5 @@
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import Any, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -237,11 +237,14 @@ class IntakePlan(Contract):
 class MergeDecision(Contract):
 	decision: Literal['create', 'attach', 'conflict', 'reject']
 	item_id: str | None = None
+	rejection: Rejection | None = None
 
 	@model_validator(mode='after')
 	def check_attach(self):
 		if (self.decision == 'attach') != (self.item_id is not None):
 			raise ValueError('Only attach requires an item_id')
+		if (self.decision in ('conflict', 'reject')) != (self.rejection is not None):
+			raise ValueError('Conflict and reject require a rejection reason')
 		return self
 
 class EntryMatch(Contract):

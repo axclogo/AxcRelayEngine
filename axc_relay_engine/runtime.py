@@ -58,6 +58,8 @@ class Calls:
 
 	@staticmethod
 	def check_answers(plugin, call, result):
+		if result.ai_answers and not plugin.uses_model:
+			raise PluginContractError('A plugin using AI answers must declare uses_model')
 		for key, answer in result.ai_answers.items():
 			if call.ctx is None or key not in call.ctx.ai_answers or call.ctx.ai_answers[key] != answer:
 				raise PluginContractError(f'{plugin.name} reported an answer not supplied by the host')

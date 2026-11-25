@@ -3,7 +3,6 @@ from types import MappingProxyType
 
 from pydantic import ValidationError
 
-from axc_relay_engine.contracts import HostData, Target
 from axc_relay_engine.definitions import FlowDefinition
 from axc_relay_engine.errors import FlowConfigError
 

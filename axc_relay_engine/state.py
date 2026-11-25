@@ -1,8 +1,8 @@
 from hashlib import sha256
 from json import dumps
 
-from axc_relay_engine.contracts import Record, Task, WorkItem
-from axc_relay_engine.errors import InputContractError, PluginContractError
+from axc_relay_engine.contracts import Record, Task
+from axc_relay_engine.errors import InputContractError
 
 
 def changed(model, **updates):
@@ -22,6 +22,8 @@ def check_item(item, flows, error=InputContractError):
 		raise error('Unknown item flow or stage')
 	if len({task.task_key for task in item.tasks}) != len(item.tasks):
 		raise error('Duplicate task keys')
+	if item.status == 'open' and not item.tasks:
+		raise error('Open items require a current task group')
 	owners = [task.owner for task in item.tasks if task.status in ('owned', 'done')]
 	if len(set(owners)) != len(owners) or None in owners:
 		raise error('An actor may hold or complete at most one task per group')
@@ -33,8 +35,11 @@ def check_item(item, flows, error=InputContractError):
 	elif item.outcome is not None or item.closed_at is not None:
 		raise error('Open items cannot have an outcome or closed_at')
 	for task in item.tasks:
-		if task.queue_key not in flows[item.flow_key].queues:
-			raise error('Unknown task queue')
+		queues = flows[item.flow_key].one(item.stage_key, 'stage_tasks').queues()
+		if task.queue_key not in queues:
+			raise error('Task queue does not belong to the current stage')
+		if task.status == 'done' and task.result_key is None:
+			raise error('Done tasks require a result key')
 		if task.status == 'waiting' and task.owner is not None:
 			raise error('Waiting tasks cannot have an owner')
 		if task.status in ('done', 'cancelled') and task.timers:
