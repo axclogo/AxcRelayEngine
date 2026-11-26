@@ -22,7 +22,7 @@
 - 移除跨流程 timer_key 全互斥；保留同一 stage/queue 动作链的重叠检查和运行期重复 timer_key 检查。两个都使用 follow_deadline 的 SCRM 流程可跨流程 move/reopen。
 - pick_next 加载时检查同一多任务阶段中其它会被重新投影队列的 eligibility/order；B 队列模型 order 不再等到领取 A 才报错。其它位置的 AI 插件不受影响。
 
-验证结果：Python 3.13.15 与 3.11.16 各 **100 项测试通过**；examples 输出正常；本轮未生成覆盖率、测试报告或截图。
+验证结果：Python 3.13.15 与 3.11.16 各 **103 项测试通过**；examples 输出正常；本轮未生成覆盖率、测试报告或截图。
 
 未解决项：`create` 不接收 counters 初始值，条件插件引用未初始化的 `counters.<key>` 现在会直接报错；这是独立契约缺口，未增加默认 0、初始值入口或兜底。因此结论是“三项指定场景已实现并测试”；**契约仍未全部验收通过**，不能把测试全绿当作验收通过。
 
@@ -48,7 +48,8 @@
 | 阶段 2（AxcEval 条件插件） | `09203e9` | 四个条件插件、AxcEval 0.3.0 依赖、真实条件与 AI 两段式测试、完整 SCRM 流程 |
 | 契约清理与交付补全 | `34854af` | 计时覆盖与键唯一、timer_fire 触发器、动作 outcome 校验、输入严格性、模板 guard、cancelled owner、LICENSE/双 README/testing.py |
 | 覆盖率与极端用例 | `a721dbb` | 93 项测试与边界用例；覆盖率仅本地测量，不作为验收 |
-| 验收问题修复 | 见提交 `fix: address acceptance regressions` | 条件缺失来源报错、移除跨流程计时键过度限制、pick_next 投影队列模型检查 |
+| 验收问题修复 | `8f4a482` | 条件缺失来源报错、移除跨流程计时键过度限制、pick_next 投影队列模型检查 |
+| 单任务投影误禁修复 | 见提交 `fix: narrow single-task pick_next model check` | 其他队列模型检查仅在 multiple_tasks=True 时执行 |
 
 提交均在本地，未推送远端。
 
@@ -96,7 +97,7 @@
 | 动作映射声明 outcome | 原校验只检查 outcome 是否已声明，未限制原语 | 非 close 动作声明 outcome 在 load_flows 直接 FlowConfigError |
 | resolve_intake 入口 AI pending | create 路径经 act 返回 ActionResult，与 route_entry 的 ModelRequests 不一致 | 入口 pending 统一返回 ModelRequests；create 成功仍返回 ActionResult |
 | 请求 task_key 严格性 | create/move/close/reopen 可携带无意义的 task_key | 仅 claim/assign/release/submit 和 timer_fire 可携带 task_key |
-| pick_next 的实际投影路径 | 同阶段其它队列的任务会在领取后重新投影，其 eligibility/order 的 uses_model 未在加载时检查 | 对每个 pick_next 队列，加载时检查同阶段所有任务队列的 eligibility/order；其它位置的 AI 插件不受影响 |
+| pick_next 的实际投影路径 | 多任务阶段同阶段其它队列的任务会在领取后重新投影，其 eligibility/order 的 uses_model 未在加载时检查 | 对每个 pick_next 队列，仅在 multiple_tasks=True 时检查同阶段其它任务队列的 eligibility/order；单任务阶段不会误禁备选队列；其它位置的 AI 插件不受影响 |
 | 计数初值 | create 不接收 counters，条件插件引用 counters.<key> 要求宿主已写入 | 缺失来源直接 InputContractError；不增加默认 0、新入口或兜底。作为独立契约缺口保留，待确认 |
 | cancelled 任务负责人 | 取消 owned 任务时保留 owner，日志 to_owner 仍是原负责人 | cancelled 任务清空 owner；done 任务继续保留 owner 作为投票事实 |
 
@@ -111,8 +112,8 @@ uv run --no-sync python -m examples.minimal
 uv run --no-sync python -m examples.scrm
 ```
 
-- Python 3.13.15：100 项测试通过。
-- Python 3.11.16：100 项测试通过。
+- Python 3.13.15：103 项测试通过。
+- Python 3.11.16：103 项测试通过。
 - 示例输出：`accepted closed finished ()`、`nurture sales waiting closed:disposed open:nurture:carol`。
 - 检查 Tab 缩进、120 列及函数不超过 50 行；未生成覆盖率、测试报告或截图。覆盖率数字不作为验收依据。
 

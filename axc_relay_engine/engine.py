@@ -136,9 +136,10 @@ class Engine:
 				raise FlowConfigError('Overlapping timer producers')
 			if flow.queues[key].claim == 'pick_next':
 				self.check_sync((tasks,) + self.claim_plugins(flow, stage.key, key))
-				for other in queues:
-					if other != key:
-						self.check_sync((flow.one(other, 'eligibility'), flow.one(other, 'order')))
+				if tasks.multiple_tasks:
+					for other in queues:
+						if other != key:
+							self.check_sync((flow.one(other, 'eligibility'), flow.one(other, 'order')))
 
 	@staticmethod
 	def claim_plugins(flow, stage, queue):

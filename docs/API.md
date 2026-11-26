@@ -37,7 +37,7 @@ accepted 的 `candidates` 是该工作项的完整当前集合。宿主用它替
 | `flows.plan_intake(source_key, raw_input, ctx)` | IntakePlan tuple 或 ModelRequests；source_key 在 FlowSet 内唯一 |
 | `flows.resolve_intake(plan, matches, ctx)` | create 成功返回 ActionResult；入口等待模型返回 ModelRequests；其它返回 MergeDecision |
 | `flows.act(item, request, ctx)` | ActionResult；所有计算在独立输入副本上进行 |
-| `flows.pick_next(candidates, ctx)` | accepted 或 rejected；全部失败为 queue.exhausted；绝不返回 pending；加载时检查同阶段其它会被重新投影队列的 eligibility/order 模型依赖 |
+| `flows.pick_next(candidates, ctx)` | accepted 或 rejected；全部失败为 queue.exhausted；绝不返回 pending；多任务阶段加载时检查同阶段其它会被重新投影队列的 eligibility/order 模型依赖 |
 | `flows.available_actions(item, ctx, requests=None)` | 默认返回动作输入模板；传入完整请求列表时执行前置决定与 guard 精查，返回获准请求 |
 | `flows.project(item, ctx=None)` | Candidate tuple 或 ModelRequests；需要宿主数据或模型答复时必须提供 ctx |
 | `flows.required_host_data(item_or_candidate, request)` | HostData tuple，汇总当前与可能到达的静态插件作用域 |
