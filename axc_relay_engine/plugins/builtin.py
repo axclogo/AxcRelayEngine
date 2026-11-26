@@ -353,7 +353,12 @@ class ConditionPlugin(Plugin):
 	@staticmethod
 	def resolve(source, values):
 		root, _, key = source.partition('.')
-		return values[root].get(key) if root in MAPPING_ROOTS else values[root]
+		if root not in MAPPING_ROOTS:
+			return values[root]
+		mapping = values[root]
+		if key not in mapping:
+			raise InputContractError(f'Condition field source is missing: {source}')
+		return mapping[key]
 
 class ConditionEntryConfig(ConditionConfig):
 	stage: str

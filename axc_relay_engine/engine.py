@@ -48,10 +48,6 @@ class LoadedFlow:
 	def multiple(self, stage):
 		return self.one(stage, 'stage_tasks').multiple_tasks
 
-	def timer_keys(self):
-		return tuple(key for (scope, slot), plugins in self.plugins.items() if slot == 'timer'
-			for plugin in plugins for key in plugin.timer_keys())
-
 class Engine:
 	def __init__(self, plugin_registry):
 		self.plugin_registry = plugin_registry
@@ -90,16 +86,10 @@ class Engine:
 			raise FlowConfigError('Duplicate outcomes')
 
 	def validate_flow(self, flow, flows):
-		keys = flow.timer_keys()
-		if len(keys) != len(set(keys)):
-			raise FlowConfigError('Timer keys must be unique within a flow')
 		for (scope, slot), plugins in flow.plugins.items():
 			for plugin in plugins:
 				for target in plugin.targets():
 					self.validate_target(flow, flows, target)
-					if slot in ('outcome', 'reopen', 'timer') and target.flow and target.flow != flow.definition.flow_key:
-						if set(keys) & set(flows[target.flow].timer_keys()):
-							raise FlowConfigError('Timer keys must be unique across cross-flow targets')
 				if set(plugin.outcomes()) - set(flow.definition.outcomes):
 					raise FlowConfigError(f'{plugin.name} references undeclared outcomes')
 				if slot == 'reopen':
@@ -135,11 +125,20 @@ class Engine:
 			raise FlowConfigError('Exactly multi-task stages require completion')
 		if tasks.multiple_tasks and 'release' in flow.one(stage.key, 'outcome').followups():
 			raise FlowConfigError('Multi-task outcome cannot release')
-		for key in tasks.queues():
+		queues = tasks.queues()
+		for key in queues:
 			if key not in flow.queues or flow.queues[key].kind != 'task':
 				raise FlowConfigError(f'Invalid task queue: {key}')
+		for key in queues:
+			plugins = flow.chain('timer', stage.key, key)
+			keys = [timer for plugin in plugins for timer in plugin.timer_keys()]
+			if len(keys) != len(set(keys)):
+				raise FlowConfigError('Overlapping timer producers')
 			if flow.queues[key].claim == 'pick_next':
 				self.check_sync((tasks,) + self.claim_plugins(flow, stage.key, key))
+				for other in queues:
+					if other != key:
+						self.check_sync((flow.one(other, 'eligibility'), flow.one(other, 'order')))
 
 	@staticmethod
 	def claim_plugins(flow, stage, queue):

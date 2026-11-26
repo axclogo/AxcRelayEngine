@@ -3,7 +3,7 @@ import unittest
 from pydantic import BaseModel, ValidationError
 
 from axc_relay_engine import (
-	Action, ActionResult, Candidate, Decision, EmptyConfig, FlowConfigError, HostData,
+	Action, ActionResult, Actor, Candidate, Decision, EmptyConfig, FlowConfigError, HostData,
 	InputContractError, IntakePlan, ItemPatch, MergeDecision, ModelRequests, NeedModel, Outcome, PickCandidate,
 	Plugin, PluginCall, PluginContractError, PluginRegistry, Rejection, Request, Target, Timer, TimerAction,
 	TimerCommand, WorkItem,
@@ -464,8 +464,9 @@ class FlowEdgeTests(unittest.TestCase):
 			attributes={'source': 'lead'}), WORKER).patch.item
 		closed = flows.act(item, Request(action='处置'), WORKER).patch.item
 		candidate = flows.project(closed)[0]
-		result = flows.pick_next([PickCandidate(candidate=candidate, item=closed)],
-			ctx('rescuer', tags=frozenset({'rescuer'})))
+		rescuer = ctx('rescuer', tags=frozenset({'rescuer'})).model_copy(
+			update={'actor': Actor(key='rescuer', tags=frozenset({'rescuer'}), attributes={'level': None})})
+		result = flows.pick_next([PickCandidate(candidate=candidate, item=closed)], rescuer)
 		self.assertEqual(result.rejection.code, 'queue.exhausted')
 		config = definition()
 		config['queues'][2]['reopen'] = spec('edge_undeclared_rescue')
@@ -484,7 +485,6 @@ class FlowEdgeTests(unittest.TestCase):
 		self.assertTrue(requirements)
 		second = definition()
 		second['flow_key'] = 'other'
-		second['timers'] = []
 		second['queues'] = second['queues'][:2]
 		flows = engine().load_flows([definition(), second])
 		candidate = Candidate(kind='task', item_id='x', task_key='t', queue_key='nurture_pool', rank=NOW,

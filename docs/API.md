@@ -37,7 +37,7 @@ accepted 的 `candidates` 是该工作项的完整当前集合。宿主用它替
 | `flows.plan_intake(source_key, raw_input, ctx)` | IntakePlan tuple 或 ModelRequests；source_key 在 FlowSet 内唯一 |
 | `flows.resolve_intake(plan, matches, ctx)` | create 成功返回 ActionResult；入口等待模型返回 ModelRequests；其它返回 MergeDecision |
 | `flows.act(item, request, ctx)` | ActionResult；所有计算在独立输入副本上进行 |
-| `flows.pick_next(candidates, ctx)` | accepted 或 rejected；全部失败为 queue.exhausted；绝不返回 pending |
+| `flows.pick_next(candidates, ctx)` | accepted 或 rejected；全部失败为 queue.exhausted；绝不返回 pending；加载时检查同阶段其它会被重新投影队列的 eligibility/order 模型依赖 |
 | `flows.available_actions(item, ctx, requests=None)` | 默认返回动作输入模板；传入完整请求列表时执行前置决定与 guard 精查，返回获准请求 |
 | `flows.project(item, ctx=None)` | Candidate tuple 或 ModelRequests；需要宿主数据或模型答复时必须提供 ctx |
 | `flows.required_host_data(item_or_candidate, request)` | HostData tuple，汇总当前与可能到达的静态插件作用域 |
@@ -88,7 +88,9 @@ schema_form 字段配置：`key`、`kind`（single/multi/text/number）、`requi
 | `condition_reopen` | `attributes.<key>`、`counters.<key>`、`outcome`、`stage_key`、`status`、`flow_key`、`item_id` |
 | `actor_condition` | `key`、`tags`、`attributes.<key>` |
 
-`attributes`、`counters`、`form` 用第一个点号后的剩余部分作为键，属性键本身可以包含点号。缺失的属性、计数或表单键按空值传给 AxcEval，不报错；值的类型不符合目录时 AxcEval 抛 `ValueError`，不转成业务拒绝。日期与时间按 AxcEval 协议传 ISO 字符串。操作人 `tags` 排序后作为字符串数组传入，保证同一组标签得到相同记录。
+`attributes`、`counters`、`form` 用第一个点号后的剩余部分作为键，属性键本身可以包含点号。来源键缺失直接报 `InputContractError`，不会自动补成空值；只有显式 `None` 才作为空值传给 AxcEval。值的类型不符合目录时 AxcEval 抛 `ValueError`，不转成业务拒绝。日期与时间按 AxcEval 协议传 ISO 字符串。操作人 `tags` 排序后作为字符串数组传入，保证同一组标签得到相同记录。
+
+`counters.<key>` 要求宿主已写入该键；`create` 不接收 counters 初始值。当前契约没有计数初值入口，引擎也不会默认补 0；条件插件引用未初始化的计数会直接报错。
 
 entry/outcome/reopen 可用 `decision` 代替 `rule`，两者必须恰好提供一个。decision 模式还必须提供 `models`（运行时模型白名单，`decision.model` 必须在其中；加载时用 `validate_decision` 校验）；`locale` 可选，取 `en`（默认）或 `zh-CN`。
 
@@ -112,7 +114,7 @@ entry:
 
 ## 计时与日志
 
-计时指令携带 timer_key 和可选 task_key；task_key 为空时作用于工作项。set 在整个工作项范围内覆盖同名计时：先移除工作项和全部任务上的同名计时，再写入目标；pause 移除 due_at，resume 用 now + remaining 恢复。宿主保存并按新指令替换外部调度。任务换轮时同名计时的 set 已表示覆盖，不再输出重复 cancel；旧任务回调会被判为 timer.stale。加载时要求同一流程内 timer_key 唯一，且跨流程 move/reopen/timer 目标流程之间不得重名。
+计时指令携带 timer_key 和可选 task_key；task_key 为空时作用于工作项。set 在整个工作项范围内覆盖同名计时：先移除工作项和全部任务上的同名计时，再写入目标；pause 移除 due_at，resume 用 now + remaining 恢复。宿主保存并按新指令替换外部调度。任务换轮时同名计时的 set 已表示覆盖，不再输出重复 cancel；旧任务回调会被判为 timer.stale。加载时只拒绝同一动作链内同时运行的 timer 插件键重叠；跨 stage/跨流程的相同键不预先禁止，执行时同一次输出出现重复 timer_key 仍报 PluginContractError。
 
 计时回调仅提供 task_key、timer_key、due_at；动作读取当前 Timer.action。已经删除、暂停、换轮、尚未到期或到期时间不匹配的回调都拒绝为 timer.stale。
 

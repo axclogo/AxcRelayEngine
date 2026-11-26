@@ -68,3 +68,39 @@ Do not introduce state machine frameworks, internal queues, background jobs or v
 
 环境与依赖统一使用 uv。测试不生成过程报告。约 4000 行是目标，不是压缩代码的理由。
 Use uv for environments and dependencies. Tests produce no process reports. Roughly 4000 lines is a target, not a reason to compress code.
+
+## 4. 开发与修复规则 / Development and Fix Rules
+
+以下规则针对已经出现的具体问题，约束所有开发者与 AI，不评价个人或模型。简单是用更少机制正确完成契约，不是省掉必要检查，也不是把正常场景全部禁止。
+
+These rules apply to every developer and AI. Simplicity means fulfilling the contract with fewer mechanisms, without dropping necessary checks or banning valid scenarios.
+
+| 问题 | 应该怎么做 | 不能怎么做 |
+| --- | --- | --- |
+| 缺失值被掩盖 | 区分缺键、显式 None、合法空值和契约声明的默认值。必需来源缺失直接报错；条件语义交给真实 AxcEval | 用 `.get()`、`or`、异常捕获把必需数据缺失变成空值、零、未命中或放行。不是禁止所有 `.get()`，而是禁止用它掩盖错误 |
+| 校验范围过大 | 明确检查所保护的不变量、适用对象和实际冲突范围，同时验证合法组合仍能执行 | 为方便检查扩大禁用范围；例如仅因两个流程都声明 follow_deadline 就禁止它们接力。也不能为了通过测试删掉真正必要的计时冲突检查 |
+| 只检查入口或单个插件 | 沿请求追到返回结果，检查前置决定、guard、原语、派生动作、目标阶段、计时、投影和效果中实际会调用的插件 | 只检查被领取队列，漏掉领取后的其他任务投影；也不能简单禁止整个 FlowSet 使用 AI 来回避路径遗漏 |
+| 修复变成扩建 | 在已有职责所在处修改；错误直接暴露。优先删除错误限制或复用现有机制 | 顺手增加状态机框架、全局扫描框架、兼容分支、重试、默认值策略、版本字段或备用执行路径；没有当前需求就不新增机制 |
+| 用实现定义正确性 | 从契约和业务场景推导预期；发现旧测试断言错误行为时，改掉错误断言并补正确回归 | 因为现有代码这样做、旧测试这样写，就保留错误行为；不能新增开关同时支持新旧错误写法 |
+| 在文档里事后合理化 | 对真正的契约冲突先记录原文、原因、影响和最小建议，按 AGENTS.md 确认后再改。普通实现细节自行处理 | 把实现自行增加的限制写进交付说明，就宣称符合契约；或把每个正常实现细节都变成用户审批事项 |
+
+Keep missing data distinct from explicit nulls, constrain checks to real conflicts, inspect the complete execution path, and fix the owning code directly. Do not preserve a bug through compatibility or justify a contract change merely by documenting it.
+
+## 5. 回归与验收规则 / Regression and Acceptance Rules
+
+修复按以下顺序完成，不另建报告系统或检查框架：
+
+1. **复现问题。** 用最小真实场景说明输入、契约预期和实际结果；确认问题后再改，不凭假想风险扩展需求。
+2. **写有效回归。** 回归在修复前应暴露问题，修复后通过；验证错误输入被拒绝，也验证相邻合法场景没有被误伤。优先断言输出与业务状态，只有契约明确要求时才断言内部调用顺序或次数。
+3. **做最小修复。** 修改已有代码和错误测试，不保留旧错误路径。条件计算使用真实 AxcEval；宿主测试插件只验证引擎机制，必须明确身份，不伪装成 AxcEval。
+4. **验证并如实交付。** 先跑对应回归，再跑受影响测试及必要的完整测试。记录实际命令、环境、结果和未解决事项；代码或验证范围有变化时才重新执行相应检查。
+
+Reproduce the real failure, add a regression that fails before the fix, make the smallest correction, and report the checks actually run. Verify both rejection of invalid inputs and continued support for valid scenarios.
+
+不以测试数量、语句或分支覆盖率作为验收标准，不为追数字引入 coverage 工具、过程文件或机械测试。用 uv 和 unittest；不生成覆盖率、测试报告或截图，结果只写入交付说明。
+
+Test counts and coverage percentages are not acceptance criteria. Use uv and unittest; do not add coverage tooling or generated reports to chase metrics. Record results in the delivery notes only.
+
+交付结论区分三个层次：代码已实现；指定场景已测试；契约验收已通过。测试全绿但存在已复现缺陷时，必须说明未通过验收。历史测试结论注明对应提交；发现反例后更新结论，不能用新增测试数量掩盖未解决问题。
+
+Distinguish implementation, verified scenarios, and contract acceptance. Passing tests do not establish acceptance when a reproduced defect remains. Tie historical results to their commits and revise conclusions when counterexamples are found.

@@ -1,14 +1,16 @@
 import unittest
 
 from axc_relay_engine import (
-	Actor, Engine, EngineContext, FlowConfigError, IntakePlan, ModelRequests, PickCandidate, PluginRegistry,
-	PRESET_PLUGINS, Request, Target,
+	Actor, Engine, EngineContext, FlowConfigError, InputContractError, IntakePlan, ModelRequests, PickCandidate,
+	PluginRegistry, PRESET_PLUGINS, Request, Target,
 )
+from axc_relay_engine.state import changed
 from examples.scrm import context as scrm_context, load_flows as scrm_flows, scenario
 from axc_relay_engine.testing import NOW, act, ctx, spec
 from tests.test_scheduling import HostCompletion, HostGroup
 
-WORKER = ctx(tags=frozenset({'worker'}))
+WORKER = ctx().model_copy(update={'actor': Actor(key='alice', tags=frozenset({'worker'}),
+	attributes={'level': None})})
 RESCUER = ctx('rescuer', tags=frozenset({'rescuer'}))
 MANAGER = EngineContext(actor=Actor(key='manager', tags=frozenset({'worker'}), attributes={'level': 'manager'}),
 	now=NOW)
@@ -87,9 +89,9 @@ class ConditionEntryTests(unittest.TestCase):
 		rejected = flows.act(None, Request(action='create', item_id='other', flow_key='condition',
 			attributes={'source': 'other'}), ctx())
 		self.assertEqual(rejected.rejection.code, 'entry.unmatched')
-		missing = flows.act(None, Request(action='create', item_id='missing', flow_key='condition',
-			attributes={}), ctx())
-		self.assertEqual(missing.rejection.code, 'entry.unmatched')
+		with self.assertRaises(InputContractError):
+			flows.act(None, Request(action='create', item_id='missing', flow_key='condition',
+				attributes={}), ctx())
 		with self.assertRaises(ValueError):
 			create(flows, {'source': 1}, item_id='wrong_type')
 
@@ -132,12 +134,13 @@ class ConditionEntryTests(unittest.TestCase):
 class ConditionOutcomeTests(unittest.TestCase):
 	def test_counter_condition_switches_destination(self):
 		flows = load()
-		stayed = act(flows, act(flows, create(flows, item_id='stay'), 'claim', WORKER).patch.item,
-			'submit', WORKER, result_key='继续')
+		item = act(flows, create(flows, item_id='stay'), 'claim', WORKER).patch.item
+		item = changed(item, counters={'release': 0})
+		stayed = act(flows, item, 'submit', WORKER, result_key='继续')
 		self.assertEqual(stayed.decision, 'accepted')
 		self.assertEqual(stayed.patch.item.status, 'open')
 		self.assertEqual(stayed.patch.item.tasks[0].owner, 'alice')
-		self.assertEqual(stayed.patch.item.counters, {})
+		self.assertEqual(stayed.patch.item.counters, {'release': 0})
 		stayed_evidence = next(item for item in stayed.records[0].decided_by if item.plugin == 'condition_outcome')
 		self.assertEqual(stayed_evidence.rule_ref, 'unmatched')
 
@@ -161,6 +164,7 @@ class ConditionOutcomeTests(unittest.TestCase):
 		}}
 		flows = load(config)
 		item = act(flows, create(flows, item_id='outcome_decision'), 'claim', WORKER).patch.item
+		item = changed(item, counters={'release': 0})
 		pending = act(flows, item, 'submit', WORKER, result_key='继续')
 		self.assertEqual(pending.decision, 'pending')
 		self.assertIsNone(pending.patch)
@@ -239,7 +243,7 @@ class ActorConditionTests(unittest.TestCase):
 			'actions': ['reopen'], 'triggers': ['user'],
 		}}]
 		flows = load(config)
-		worker = ctx(tags=frozenset({'worker'}))
+		worker = WORKER
 		item = flows.act(None, Request(action='create', item_id='available', flow_key='condition',
 			attributes={'source': 'lead'}), worker).patch.item
 		closed = act(flows, item, '处置', worker).patch.item
