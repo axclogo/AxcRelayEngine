@@ -138,10 +138,6 @@ class Engine:
 		for key in tasks.queues():
 			if key not in flow.queues or flow.queues[key].kind != 'task':
 				raise FlowConfigError(f'Invalid task queue: {key}')
-			plugins = flow.chain('timer', stage.key, key)
-			keys = [timer for plugin in plugins for timer in plugin.timer_keys()]
-			if len(keys) != len(set(keys)):
-				raise FlowConfigError('Overlapping timer producers')
 			if flow.queues[key].claim == 'pick_next':
 				self.check_sync((tasks,) + self.claim_plugins(flow, stage.key, key))
 

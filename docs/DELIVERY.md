@@ -20,7 +20,8 @@
 | 阶段 1 | `c0ec69c` | 开发原则与 AI 说明、已确认的两项修正、严格核心和无状态插件执行；包含阶段 2 所需机制基础 |
 | 阶段 2（非 AxcEval 部分） | `a775ca7` | 十个插件、完整机制回归测试、可运行示例、公开 API 与交付说明 |
 | 阶段 2（AxcEval 条件插件） | `09203e9` | 四个条件插件、AxcEval 0.3.0 依赖、真实条件与 AI 两段式测试、完整 SCRM 流程 |
-| 契约清理与交付补全 | 见提交 `fix: close contract gaps and finish repository deliverables` | 计时覆盖与键唯一、timer_fire 触发器、动作 outcome 校验、输入严格性、模板 guard、cancelled owner、LICENSE/双 README/testing.py |
+| 契约清理与交付补全 | `34854af` | 计时覆盖与键唯一、timer_fire 触发器、动作 outcome 校验、输入严格性、模板 guard、cancelled owner、LICENSE/双 README/testing.py |
+| 覆盖率与极端用例 | 见提交 `test: raise coverage above 90 with edge cases` | 93 项测试，包内语句/分支覆盖率 99%；补齐校验、计时、并发边界和异常路径 |
 
 提交均在本地，未推送远端。
 
@@ -79,14 +80,17 @@ uv run --cache-dir /private/tmp/axc-relay-uv-cache python -m unittest discover -
 uv run --isolated --python 3.11 --cache-dir /private/tmp/axc-relay-uv-cache python -m unittest discover -q
 uv run --cache-dir /private/tmp/axc-relay-uv-cache python -m examples.minimal
 uv run --cache-dir /private/tmp/axc-relay-uv-cache python -m examples.scrm
+uv run --with coverage coverage run --branch -m unittest discover -q
+uv run --with coverage coverage report --include='axc_relay_engine/*'
 ```
 
-- Python 3.13.15：67 项测试通过。
-- Python 3.11.16：67 项测试通过。
+- Python 3.13.15：93 项测试通过。
+- Python 3.11.16：93 项测试通过。
+- 包内语句覆盖率 99%，分支覆盖率 99%（1685 statements，8 missed；618 branches，6 partial）；coverage 只作为本地临时工具，不加入项目依赖，也不提交报告文件。
 - 示例输出：`accepted closed finished ()`、`nurture sales waiting closed:disposed open:nurture:carol`。
 - 检查 Tab 缩进、120 列及函数不超过 50 行；未生成测试报告、覆盖率或截图。
 
-测试覆盖九个原语的正常与拒绝路径、assign 先于 guard、多任务先汇总且 outcome 只调用一次、真实 timer_fire → submit → close 链超过上限时报错；计时 set/pause/resume/cancel、跨目标覆盖、跨 stage/跨流程 timer_key 冲突和过期回调；timer_fire 的 timer 触发器；动作 outcome 加载校验；请求 task_key 严格性；cancelled 任务清空 owner；领取入口限制、候选全部被拒绝、跨流程和挽回；AI pending 零输出、独立请求汇总、带答复重算、实际使用答复入日志、禁止路径加载失败。
+测试覆盖九个原语的正常与拒绝路径、assign 先于 guard、多任务先汇总且 outcome 只调用一次、真实 timer_fire → submit → close 链超过上限时报错；计时 set/pause/resume/cancel、跨目标覆盖、跨 stage/跨流程 timer_key 冲突和过期回调；timer_fire 的 timer 触发器；动作 outcome 加载校验；请求 task_key 严格性；cancelled 任务清空 owner；领取入口限制、候选全部被拒绝、跨流程和挽回；AI pending 零输出、独立请求汇总、带答复重算、实际使用答复入日志、禁止路径加载失败。极端情况还包括：空/多任务 count、非法队列、非法 completion 结果键、多任务 stay/release、非法 outcome/target、timer 指令的五类契约错误、模型插件无 ctx、空/冲突 model request、未声明依赖、错误 schema、未知 target/queue、候选 item/task 不匹配、ambiguous candidate queue、host_data schema 冲突。
 
 条件插件测试使用真实 AxcEval，不 mock 求值：entry/outcome/reopen 的条件分支、字段来源与缺失值、非法目录与非法规则加载失败、真实 evaluate_decision 的 pending、答复、非法答复和 precondition skipped、actor_condition 的 actions/triggers、pick_next 挽回池禁止模型。完整 SCRM 流程使用第 5 节定义，经条件入口入库 → 培育领取 → 需销售跟进 → 销售领取 → 未接通掉落 → 冷却结束后再领取 → 无效处置 → 条件挽回领取回培育。
 
