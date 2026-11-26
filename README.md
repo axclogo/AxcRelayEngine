@@ -4,7 +4,7 @@
 
 项目原则：**代码是负债，功能是价值。简单、稳定、不易出错。** 不引入状态机框架、内部消息队列、后台调度或业务版本字段。
 
-当前已实现九个原语、插件执行顺序、多任务汇总、不变量、日志、计时、流程加载、候选投影、领取、挽回、接入和两段式 AI pending。已提供十个非条件预置插件。AxcEval 尚无可安装制品，四个条件插件和真实 AxcEval 集成测试未完成；本次不宣称首期全部验收完成。
+当前已实现九个原语、插件执行顺序、多任务汇总、不变量、日志、计时、流程加载、候选投影、领取、挽回、接入和两段式 AI pending。已提供十四个预置插件，其中四个条件插件直接调用 AxcEval 0.3.0；阶段 1、2 的插件范围已完成。
 
 ## 运行
 
@@ -14,9 +14,10 @@ Python 3.11+，环境和依赖只用 uv：
 uv sync
 uv run python -m unittest discover -v
 uv run python -m examples.minimal
+uv run python -m examples.scrm
 ```
 
-当前从仓库运行，不制作发布制品。直接依赖只有 pydantic；待 AxcEval 提供真实 Python wheel 后加入 axc_eval 并锁定制品地址，不安装猜测的同名包。
+当前从仓库运行，不制作发布制品。直接依赖为 pydantic 与 `axc_eval` 0.3.0；AxcEval 从 GitHub Release 按平台锁定 wheel（macOS arm64、Linux x86_64/aarch64），不发布到 PyPI。
 
 ## 使用
 
@@ -30,7 +31,7 @@ flows = Engine(registry).load_flows([flow_dict])
 result = flows.act(item, request, ctx)
 ```
 
-完整可运行示例见 [examples/minimal.py](examples/minimal.py)。示例注册明确的宿主固定入口，不替代或模拟 AxcEval。
+完整可运行示例见 [examples/minimal.py](examples/minimal.py) 与 [examples/scrm.py](examples/scrm.py)：前者使用宿主固定入口，后者使用真实 AxcEval 条件和完整 SCRM 接力流程。
 
 - `accepted`：宿主在事务中保存 `result.patch.item`、日志、计时指令、效果和新的候选集合。
 - `rejected`：业务拒绝，读取 `rejection`；没有可提交变更。
@@ -40,9 +41,9 @@ result = flows.act(item, request, ctx)
 
 ## 预置插件
 
-已实现：`tag_eligibility`、`holding_limit`、`release_cooldown`、`schema_form`、`result_map`、`single_task`、`follow_deadline`、`fifo`、`priority_aging`、`emit_events`。
+已实现：`tag_eligibility`、`holding_limit`、`release_cooldown`、`schema_form`、`result_map`、`single_task`、`follow_deadline`、`fifo`、`priority_aging`、`emit_events`、`condition_entry`、`condition_outcome`、`condition_reopen`、`actor_condition`。
 
-等待 AxcEval：`condition_entry`、`condition_outcome`、`condition_reopen`、`actor_condition`。这些名称尚未注册，使用时直接报 FlowConfigError，不返回伪造结果。
+四个条件插件都直接调用 AxcEval：`rule` 走 `matches`；`condition_entry`、`condition_outcome`、`condition_reopen` 还可用 `decision` 走 `evaluate_decision` 的两段式 pending。字段目录、字段来源、模型白名单和拒绝语义见 [docs/API.md](docs/API.md)。
 
 ## 文档
 

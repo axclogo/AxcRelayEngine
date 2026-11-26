@@ -1,6 +1,12 @@
 version = 1
 revision = 3
 requires-python = ">=3.11"
+resolution-markers = [
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+    "platform_machine == 'aarch64' and sys_platform == 'linux'",
+    "platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'arm64' and sys_platform == 'darwin') or (sys_platform != 'darwin' and sys_platform != 'linux')",
+]
 
 [[package]]
 name = "annotated-types"
@@ -12,14 +18,55 @@ wheels = [
 ]
 
 [[package]]
+name = "axc-eval"
+version = "0.3.0"
+source = { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-macosx_11_0_arm64.whl" }
+resolution-markers = [
+    "platform_machine == 'arm64' and sys_platform == 'darwin'",
+]
+wheels = [
+    { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:f7013d2a92254f86a99902e66be94325b8179cba46f72041e701248b64d23820" },
+]
+
+[[package]]
+name = "axc-eval"
+version = "0.3.0"
+source = { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl" }
+resolution-markers = [
+    "platform_machine == 'aarch64' and sys_platform == 'linux'",
+]
+wheels = [
+    { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:7ab19f408cf62e4eb425f8ae624a80e762c18ea269bd1ec1192eac371548ab0d" },
+]
+
+[[package]]
+name = "axc-eval"
+version = "0.3.0"
+source = { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl" }
+resolution-markers = [
+    "platform_machine == 'x86_64' and sys_platform == 'linux'",
+]
+wheels = [
+    { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4bf8c229ddc179045758ef45419860b38328711575bf797079f6dcd87535418e" },
+]
+
+[[package]]
 name = "axc-relay-engine"
 source = { virtual = "." }
 dependencies = [
+    { name = "axc-eval", version = "0.3.0", source = { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-macosx_11_0_arm64.whl" }, marker = "platform_machine == 'arm64' and sys_platform == 'darwin'" },
+    { name = "axc-eval", version = "0.3.0", source = { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl" }, marker = "platform_machine == 'aarch64' and sys_platform == 'linux'" },
+    { name = "axc-eval", version = "0.3.0", source = { url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = ">=2,<3" }]
+requires-dist = [
+    { name = "axc-eval", marker = "platform_machine == 'arm64' and sys_platform == 'darwin'", url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-macosx_11_0_arm64.whl" },
+    { name = "axc-eval", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl" },
+    { name = "axc-eval", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/axclogo/AxcEval/releases/download/v0.3.0/axc_eval-0.3.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl" },
+    { name = "pydantic", specifier = ">=2,<3" },
+]
 
 [[package]]
 name = "pydantic"
