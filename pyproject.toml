@@ -3,6 +3,7 @@ package = false
 
 [project]
 name = "axc-relay-engine"
+license = "Apache-2.0"
 requires-python = ">=3.11"
 dynamic = ["version"]
 dependencies = [

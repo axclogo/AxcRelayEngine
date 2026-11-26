@@ -6,7 +6,7 @@ from axc_relay_engine import (
 	Target, TimerAction, TimerCommand,
 )
 from axc_relay_engine.state import changed
-from tests.helpers import act, create, ctx, definition, engine, loaded, spec
+from axc_relay_engine.testing import act, create, ctx, definition, engine, loaded, spec
 
 class HostIntake(Plugin):
 	name = 'host_intake'
@@ -92,6 +92,22 @@ class ApiTests(unittest.TestCase):
 		self.assertIn('处置', [effect.kind for effect in closed.effects])
 		self.assertFalse(closed.patch.item.timers)
 
+	def test_timer_keys_must_be_unique_across_stages_and_flows(self):
+		config = definition()
+		config['timers'] = []
+		config['stages'][0]['timers'] = [spec('stage_timer')]
+		config['stages'][1]['timers'] = [spec('stage_timer')]
+		with self.assertRaises(FlowConfigError):
+			engine(StageTimer).load_flows([config])
+		first, second = definition(), definition()
+		first['timers'], second['timers'] = [], []
+		first['stages'][1]['timers'] = [spec('stage_timer')]
+		second['stages'][1]['timers'] = [spec('stage_timer')]
+		second['flow_key'] = 'other'
+		first['stages'][0]['outcome']['config']['需销售跟进']['move'] = {'flow': 'other', 'stage': 'sales'}
+		with self.assertRaises(FlowConfigError):
+			engine(StageTimer).load_flows([first, second])
+
 	def test_plugin_set_after_close_is_contract_error(self):
 		config = definition()
 		config['timers'] = [spec('bad_close_timer')]
@@ -103,6 +119,7 @@ class ApiTests(unittest.TestCase):
 	def test_cross_flow_move_and_reload(self):
 		first, second = definition(), definition()
 		second['flow_key'] = 'other'
+		second['timers'] = []
 		second['queues'] = second['queues'][:2]
 		first['stages'][0]['outcome']['config']['需销售跟进']['move'] = {'flow': 'other', 'stage': 'sales'}
 		flows = engine().load_flows([first, second])

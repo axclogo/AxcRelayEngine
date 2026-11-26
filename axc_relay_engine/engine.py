@@ -48,6 +48,10 @@ class LoadedFlow:
 	def multiple(self, stage):
 		return self.one(stage, 'stage_tasks').multiple_tasks
 
+	def timer_keys(self):
+		return tuple(key for (scope, slot), plugins in self.plugins.items() if slot == 'timer'
+			for plugin in plugins for key in plugin.timer_keys())
+
 class Engine:
 	def __init__(self, plugin_registry):
 		self.plugin_registry = plugin_registry
@@ -86,10 +90,16 @@ class Engine:
 			raise FlowConfigError('Duplicate outcomes')
 
 	def validate_flow(self, flow, flows):
+		keys = flow.timer_keys()
+		if len(keys) != len(set(keys)):
+			raise FlowConfigError('Timer keys must be unique within a flow')
 		for (scope, slot), plugins in flow.plugins.items():
 			for plugin in plugins:
 				for target in plugin.targets():
 					self.validate_target(flow, flows, target)
+					if slot in ('outcome', 'reopen', 'timer') and target.flow and target.flow != flow.definition.flow_key:
+						if set(keys) & set(flows[target.flow].timer_keys()):
+							raise FlowConfigError('Timer keys must be unique across cross-flow targets')
 				if set(plugin.outcomes()) - set(flow.definition.outcomes):
 					raise FlowConfigError(f'{plugin.name} references undeclared outcomes')
 				if slot == 'reopen':
@@ -102,7 +112,11 @@ class Engine:
 			if queue.claim == 'assign_only' and queue.assign is None:
 				raise FlowConfigError('assign_only requires an assign plugin')
 		for action in flow.definition.actions.values():
-			if not isinstance(action, str) and action.outcome and action.outcome not in flow.definition.outcomes:
+			if isinstance(action, str):
+				continue
+			if action.outcome is not None and action.primitive != 'close':
+				raise FlowConfigError('Only close actions may declare an outcome')
+			if action.outcome is not None and action.outcome not in flow.definition.outcomes:
 				raise FlowConfigError('Action references undeclared outcome')
 
 	@staticmethod

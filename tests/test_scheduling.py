@@ -5,7 +5,7 @@ from axc_relay_engine import (
 	TimerAction,
 )
 from axc_relay_engine.state import changed
-from tests.helpers import act, create, ctx, definition, engine, loaded, spec
+from axc_relay_engine.testing import act, create, ctx, definition, engine, loaded, spec
 
 class GroupConfig(Contract):
 	queue: str

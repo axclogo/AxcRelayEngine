@@ -17,7 +17,7 @@ request = Request(action="跟进", task_key="任务ID", result_key="未接通", 
 result = flows.act(item, request, ctx)
 ```
 
-`create` 的 item 为 None，请求携带 item_id、flow_key、attributes。显式 move/reopen 携带 `Target(flow=可省略的流程键, stage=阶段键)`。assign 的接收人只能由 assign 插件决定。
+`create` 的 item 为 None，请求携带 item_id、flow_key、attributes。显式 move/reopen 携带 `Target(flow=可省略的流程键, stage=阶段键)`。assign 的接收人只能由 assign 插件决定。`task_key` 只允许由 claim/assign/release/submit 和 timer_fire 携带；create/move/close/reopen 携带即 InputContractError。
 
 `ItemPatch.item` 是新的完整工作项快照。宿主必须在自己的事务内读取权威工作项、调用引擎、保存结果；引擎不做锁、并发版本或数据库更新。
 
@@ -35,14 +35,14 @@ accepted 的 `candidates` 是该工作项的完整当前集合。宿主用它替
 | `engine.load_flows(definitions)` | 不可变 FlowSet；修改后整体重载；definitions 属性返回独立副本 |
 | `flows.route_entry(flow_keys, input, ctx)` | 按给定顺序返回首个 EntryMatch、None 或 ModelRequests |
 | `flows.plan_intake(source_key, raw_input, ctx)` | IntakePlan tuple 或 ModelRequests；source_key 在 FlowSet 内唯一 |
-| `flows.resolve_intake(plan, matches, ctx)` | create 时返回 ActionResult；其它返回 MergeDecision；等待模型时透传请求 |
+| `flows.resolve_intake(plan, matches, ctx)` | create 成功返回 ActionResult；入口等待模型返回 ModelRequests；其它返回 MergeDecision |
 | `flows.act(item, request, ctx)` | ActionResult；所有计算在独立输入副本上进行 |
 | `flows.pick_next(candidates, ctx)` | accepted 或 rejected；全部失败为 queue.exhausted；绝不返回 pending |
 | `flows.available_actions(item, ctx, requests=None)` | 默认返回动作输入模板；传入完整请求列表时执行前置决定与 guard 精查，返回获准请求 |
 | `flows.project(item, ctx=None)` | Candidate tuple 或 ModelRequests；需要宿主数据或模型答复时必须提供 ctx |
 | `flows.required_host_data(item_or_candidate, request)` | HostData tuple，汇总当前与可能到达的静态插件作用域 |
 
-默认 `available_actions` 用于显示入口；提交、移动、重开尚缺表单或目标时，只能检查已知的原语前置。不要把“显示了按钮”当成提交授权。完整请求可传 `requests=[request, ...]` 精查，真正写入始终调用 act。无法解决的模型前置决定不会被当作已获准。
+默认 `available_actions` 用于显示入口；提交、移动、重开尚缺表单或目标时，只运行声明了 `accepts_partial` 的 guard（`actor_condition` 已声明），其它 guard 需要完整请求时再检查。不要把“显示了按钮”当成提交授权。完整请求可传 `requests=[request, ...]` 精查，真正写入始终调用 act。无法解决的模型前置决定不会被当作已获准。
 
 `required_host_data` 可接收 WorkItem、PickCandidate 或 Candidate；如果单独 Candidate 的 queue_key 在多个流程中同名，使用 PickCandidate 明确所属工作项。create 使用 None 和携带 flow_key 的请求。
 
@@ -58,6 +58,7 @@ accepted 的 `candidates` 是该工作项的完整当前集合。宿主用它替
 | `targets()` | 静态声明可能进入的 Target，供加载检查与宿主数据预查 |
 | `queues()` | stage_tasks 声明可能创建任务的队列 |
 | `multiple_tasks` | 多任务阶段必须挂 completion；单任务阶段不挂 completion |
+| `accepts_partial` | guard 可在缺少目标/表单值的 `available_actions` 模板阶段判断；默认 False |
 | `results()` / `outcomes()` / `followups()` | 声明结果键、关闭结局和后续动作，用于静态校验 |
 | `timer_keys()` | timer 插件拥有的计时键；同一工作项内不允许重名或重复指令 |
 | `host_data_schema` | HostData tuple，声明键、主体 actor/item/candidate 和数据 schema |
@@ -111,11 +112,15 @@ entry:
 
 ## 计时与日志
 
-计时指令携带 timer_key 和可选 task_key；task_key 为空时作用于工作项。set 覆盖同一计时键，pause 移除 due_at，resume 用 now + remaining 恢复。宿主保存并按新指令替换外部调度。任务换轮时同名计时的 set 已表示覆盖，不再输出重复 cancel；旧任务回调会被判为 timer.stale。
+计时指令携带 timer_key 和可选 task_key；task_key 为空时作用于工作项。set 在整个工作项范围内覆盖同名计时：先移除工作项和全部任务上的同名计时，再写入目标；pause 移除 due_at，resume 用 now + remaining 恢复。宿主保存并按新指令替换外部调度。任务换轮时同名计时的 set 已表示覆盖，不再输出重复 cancel；旧任务回调会被判为 timer.stale。加载时要求同一流程内 timer_key 唯一，且跨流程 move/reopen/timer 目标流程之间不得重名。
 
 计时回调仅提供 task_key、timer_key、due_at；动作读取当前 Timer.action。已经删除、暂停、换轮、尚未到期或到期时间不匹配的回调都拒绝为 timer.stale。
 
-records 保留状态、阶段和负责人变化；旧任务组不留在当前 tasks 内。decided_by 保存插件配置快照和实际使用的 AI 答复，不把宿主传入但未使用的答复写入日志。
+records 保留状态、阶段和负责人变化；旧任务组不留在当前 tasks 内。cancelled 任务清空 owner，done 任务保留 owner 作为投票事实。decided_by 保存本次动作路径上实际调用的插件配置快照和实际使用的 AI 答复，不把宿主传入但未使用的答复写入日志。
+
+## 测试辅助
+
+`axc_relay_engine.testing` 提供固定入口、宿主挽回/指派插件、最小流程定义和 `ctx/act/create` 辅助，供宿主或项目测试构造无 AxcEval 依赖的引擎场景。它不替代真实条件求值；条件场景仍应使用 AxcEval。
 
 ## AxcEval 接入边界
 

@@ -11,6 +11,8 @@ class Plugin:
 	host_data_schema: ClassVar[tuple[HostData, ...]] = ()
 	dependencies: ClassVar[tuple[str, ...]] = ()
 	multiple_tasks: ClassVar[bool] = False
+	# 可在模板阶段判断的 guard。 / Guards that can decide without a complete action.
+	accepts_partial: ClassVar[bool] = False
 
 	def __init__(self, config):
 		self.config = config

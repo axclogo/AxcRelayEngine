@@ -1,9 +1,12 @@
+"""测试辅助：固定入口、宿主挽回/指派与最小流程。 / Test helpers for fixed decisions and a flow."""
+
 from datetime import datetime, timezone
 
-from axc_relay_engine import (
-	Actor, Contract, Decision, EmptyConfig, Engine, EngineContext, Plugin, PluginRegistry,
-	PRESET_PLUGINS, Request, Target, HostData,
-)
+from axc_relay_engine.contracts import Actor, Contract, Decision, EngineContext, HostData, Request, Target
+from axc_relay_engine.engine import Engine
+from axc_relay_engine.plugins.base import EmptyConfig, Plugin
+from axc_relay_engine.plugins.builtin import PRESET_PLUGINS
+from axc_relay_engine.plugins.registry import PluginRegistry
 
 NOW = datetime(2026, 11, 25, 9, tzinfo=timezone.utc)
 
@@ -73,7 +76,8 @@ def definition(mode='pick_any'):
 		],
 		'stages': [
 			{'key': 'nurture', 'name': '培育', 'tasks': spec('single_task', queue='nurture_pool'),
-				'form': spec('schema_form', fields=[], results=['需销售跟进', '暂不合适', '无响应', '废弃', '继续']),
+				'form': spec('schema_form', fields=[],
+					results=['需销售跟进', '暂不合适', '无响应', '废弃', '继续']),
 				'outcome': {'plugin': 'result_map', 'config': {'需销售跟进': {'move': {'stage': 'sales'}},
 					'暂不合适': 'release', '无响应': 'release', '废弃': {'close': 'disposed'}, '继续': 'stay'}}},
 			{'key': 'sales', 'name': '销售', 'tasks': spec('single_task', queue='sales_pool'),

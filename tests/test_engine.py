@@ -7,7 +7,7 @@ from axc_relay_engine import (
 	Actor, EngineContext, FlowConfigError, InputContractError, PickCandidate, Request, Target,
 )
 from axc_relay_engine.state import changed
-from tests.helpers import NOW, act, create, ctx, definition, engine, loaded, spec
+from axc_relay_engine.testing import NOW, act, create, ctx, definition, engine, loaded, spec
 
 class CoreTests(unittest.TestCase):
 	def setUp(self):
@@ -21,6 +21,14 @@ class CoreTests(unittest.TestCase):
 			self.flows.act(None, {'action': 'create', 'flow_key': 'lead_a', 'item_id': 1}, ctx())
 		with self.assertRaises(InputContractError):
 			self.flows.act(None, {'action': 'create', 'flow_key': 'lead_a', 'item_id': 'a', 'extra': 1}, ctx())
+		with self.assertRaises(InputContractError):
+			self.flows.act(self.item, Request(action='close', outcome='disposed',
+				task_key=self.item.tasks[0].task_key), ctx())
+		with self.assertRaises(InputContractError):
+			self.flows.act(None, Request(action='create', item_id='x', flow_key='lead_a', task_key='t'), ctx())
+		moved = act(self.flows, act(self.flows, self.item, 'claim').patch.item, 'move', target=Target(stage='sales'))
+		cancelled = [record for record in moved.records if record.to_task_status == 'cancelled']
+		self.assertEqual((cancelled[0].from_owner, cancelled[0].to_owner), ('alice', None))
 		with self.assertRaises(ValidationError):
 			EngineContext(actor=Actor(key='a'), now=NOW.replace(tzinfo=None))
 		self.assertEqual(act(self.flows, self.item, 'create', item_id='x', flow_key='lead_a').decision, 'rejected')
@@ -97,6 +105,7 @@ class CoreTests(unittest.TestCase):
 		result = self.flows.act(owned, request, ctx(now=timer.due_at))
 		self.assertEqual(result.patch.item.tasks[0].status, 'waiting')
 		self.assertEqual([record.primitive for record in result.records], ['timer_fire', 'release'])
+		self.assertEqual([record.trigger for record in result.records], ['timer', 'timer'])
 		stale = self.flows.act(result.patch.item, request, ctx(now=timer.due_at))
 		self.assertEqual(stale.rejection.code, 'timer.stale')
 

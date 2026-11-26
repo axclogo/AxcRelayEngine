@@ -1,7 +1,7 @@
 import unittest
 
 from axc_relay_engine import Decision, EmptyConfig, FlowConfigError, ModelRequests, NeedModel, Outcome, Plugin
-from tests.helpers import FixedEntry, HostRescue, act, create, ctx, definition, engine, loaded, spec
+from axc_relay_engine.testing import FixedEntry, HostRescue, act, create, ctx, definition, engine, loaded, spec
 
 class HostModelOutcome(Plugin):
 	name = 'host_model_outcome'

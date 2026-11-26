@@ -6,7 +6,7 @@ from axc_relay_engine import (
 )
 from axc_relay_engine.state import changed, check_item
 from axc_relay_engine.timing import apply_commands
-from tests.helpers import NOW, act, create, ctx, loaded
+from axc_relay_engine.testing import NOW, act, create, ctx, loaded
 
 class TimerTests(unittest.TestCase):
 	def setUp(self):
@@ -53,6 +53,19 @@ class TimerTests(unittest.TestCase):
 			apply_commands(closed, [self.command('set', due_at=NOW, action=TimerAction(primitive='release'))], NOW)
 		with self.assertRaises(PluginContractError):
 			apply_commands(closed, [self.command('resume')], NOW)
+
+	def test_set_overwrites_same_key_across_targets(self):
+		item_timer = TimerCommand(operation='set', timer_key='follow_deadline', due_at=NOW + timedelta(hours=1),
+			action=TimerAction(primitive='close', outcome='disposed'))
+		with_item = apply_commands(self.item, [item_timer], NOW)
+		self.assertFalse(with_item.tasks[0].timers)
+		self.assertEqual(with_item.timers[0].timer_key, 'follow_deadline')
+		check_item(with_item, self.flows._flows)
+		task_timer = self.command('set', due_at=NOW + timedelta(hours=2), action=TimerAction(primitive='release'))
+		with_task = apply_commands(with_item, [task_timer], NOW)
+		self.assertFalse(with_task.timers)
+		self.assertEqual(with_task.tasks[0].timers[0].timer_key, 'follow_deadline')
+		check_item(with_task, self.flows._flows)
 
 	def test_set_overwrites_current_action(self):
 		command = self.command('set', due_at=NOW, action=TimerAction(primitive='close', outcome='disposed'))

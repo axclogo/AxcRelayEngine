@@ -3,8 +3,8 @@ from typing import get_args
 from pydantic import ValidationError
 
 from axc_relay_engine.contracts import (
-	Action, ActionResult, Candidate, EngineContext, EntryMatch, IntakePlan, PickCandidate, PluginCall,
-	Primitive, Request, WorkItem,
+	Action, ActionResult, Candidate, EngineContext, EntryMatch, IntakePlan, ModelRequests, PickCandidate,
+	PluginCall, Primitive, Request, WorkItem,
 )
 from axc_relay_engine.errors import FlowConfigError, InputContractError, PluginContractError
 from axc_relay_engine.execution import Execution
@@ -78,6 +78,8 @@ class FlowSet:
 			raise InputContractError('Only close requires an outcome')
 		if primitive in ('claim', 'assign', 'release', 'submit') and action.task_key is None:
 			raise InputContractError(f'{primitive} requires task_key')
+		if primitive not in ('claim', 'assign', 'release', 'submit', 'timer_fire') and action.task_key is not None:
+			raise InputContractError('Only task actions may supply task_key')
 		if primitive == 'submit' and action.result_key is None:
 			raise InputContractError('submit requires result_key')
 		if primitive != 'submit' and (action.result_key is not None or action.form_values):
@@ -230,14 +232,12 @@ class FlowSet:
 				self.check_request(item, request, action)
 			if check_action(item, action, context, flow):
 				continue
-			if not precise and action.primitive in ('submit', 'move', 'reopen'):
-				available.append(request)
-				continue
 			execution = Execution(self, context, request, item)
 			if precise or action.primitive == 'assign':
 				action = execution.prepare(action)
 			if not execution.rejection and not execution.calls.requests:
-				execution.guards(action)
+				partial = not precise and action.primitive in ('submit', 'move', 'reopen')
+				execution.guards(action, partial=partial)
 				if not execution.rejection and not execution.calls.requests:
 					available.append(request)
 		return tuple(available)
@@ -335,5 +335,8 @@ class FlowSet:
 				return calls.pending()
 			if decision.decision != 'create':
 				return decision
-		return self.act(None, Request(action='create', item_id=plan.item_id,
+		result = self.act(None, Request(action='create', item_id=plan.item_id,
 			flow_key=plan.flow_key, attributes=plan.attributes), ctx)
+		if result.decision == 'pending':
+			return ModelRequests(model_requests=result.model_requests)
+		return result

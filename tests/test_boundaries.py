@@ -5,7 +5,7 @@ from axc_relay_engine import (
 	PluginContractError, Rejection, Request,
 )
 from axc_relay_engine.state import changed
-from tests.helpers import FixedEntry, act, create, ctx, definition, engine, loaded, spec
+from axc_relay_engine.testing import FixedEntry, act, create, ctx, definition, engine, loaded, spec
 
 class RejectClose(Plugin):
 	name = 'reject_close'
@@ -136,6 +136,7 @@ class BoundaryTests(unittest.TestCase):
 			lambda config: config.update(unexpected=1),
 			lambda config: config['timers'].append(config['timers'][0]),
 			lambda config: config['stages'][0]['outcome']['config'].pop('继续'),
+			lambda config: config['actions'].update(错误={'primitive': 'move', 'outcome': 'disposed'}),
 			lambda config: config['entry'].update(plugin='not_registered'),
 		]
 		for mutation in mutations:

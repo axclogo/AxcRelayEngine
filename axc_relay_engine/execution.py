@@ -86,7 +86,7 @@ class Execution:
 			raise InputContractError('close requires a declared outcome')
 		return action
 
-	def guards(self, action, queue=None):
+	def guards(self, action, queue=None, partial=False):
 		task = find_task(self.item, action.task_key)
 		queue = queue or (task.queue_key if task else None)
 		stage = self.item.stage_key if self.item else (action.target.stage if action.target else None)
@@ -95,6 +95,8 @@ class Execution:
 			if tags is not None and not tags.issubset(self.ctx.actor.tags):
 				self.rejection = rejected('queue.eligibility', '操作人不具备队列资格标签')
 		for plugin in self.flow.chain('guard', stage, queue):
+			if partial and not plugin.accepts_partial:
+				continue
 			if self.rejection:
 				return
 			value = self.calls.invoke(plugin, self.call(action))
@@ -145,7 +147,7 @@ class Execution:
 		for task in self.item.tasks:
 			before = self.item
 			status = 'cancelled' if task.status in ('waiting', 'owned') else task.status
-			updated = changed(task, timers=(), status=status)
+			updated = changed(task, timers=(), status=status, owner=None if status == 'cancelled' else task.owner)
 			self.item = replace_task(self.item, updated)
 			if updated.status != task.status:
 				self.records.append(record(before, self.item, changed(action, task_key=task.task_key),
@@ -204,6 +206,7 @@ class Execution:
 			self.ctx, self.calls.evidence))
 
 	def fire(self, action):
+		action = changed(action, trigger='timer')
 		target = find_task(self.item, action.task_key) if action.task_key else self.item
 		timers = target.timers if target else ()
 		timer = next((timer for timer in timers if timer.timer_key == self.request.timer_key), None)

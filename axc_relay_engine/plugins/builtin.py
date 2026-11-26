@@ -460,6 +460,7 @@ class ActorCondition(ConditionPlugin):
 	slot = 'guard'
 	config_schema = ActorConditionConfig
 	allowed_roots = frozenset({'key', 'tags', 'attributes'})
+	accepts_partial = True
 
 	@property
 	def uses_model(self):

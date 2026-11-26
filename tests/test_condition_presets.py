@@ -1,10 +1,11 @@
 import unittest
 
 from axc_relay_engine import (
-	Actor, Engine, EngineContext, FlowConfigError, ModelRequests, PickCandidate, PluginRegistry, PRESET_PLUGINS, Request,
+	Actor, Engine, EngineContext, FlowConfigError, IntakePlan, ModelRequests, PickCandidate, PluginRegistry,
+	PRESET_PLUGINS, Request, Target,
 )
 from examples.scrm import context as scrm_context, load_flows as scrm_flows, scenario
-from tests.helpers import NOW, act, ctx, spec
+from axc_relay_engine.testing import NOW, act, ctx, spec
 from tests.test_scheduling import HostCompletion, HostGroup
 
 WORKER = ctx(tags=frozenset({'worker'}))
@@ -111,6 +112,13 @@ class ConditionEntryTests(unittest.TestCase):
 		with self.assertRaises(ValueError):
 			flows.act(None, Request(action='create', item_id='invalid', flow_key='condition',
 				attributes={'source': 'lead'}), ctx(ai_answers={request.request_id: {'matched': True}}))
+
+	def test_resolve_intake_entry_pending_returns_model_requests(self):
+		flows = load(decision_flow())
+		result = flows.resolve_intake(IntakePlan(item_id='intake', flow_key='condition',
+			attributes={'source': 'lead'}), [], ctx())
+		self.assertIsInstance(result, ModelRequests)
+		self.assertEqual(len(result.model_requests), 1)
 
 	def test_decision_precondition_skips_without_model(self):
 		precondition = {'combinator': 'and', 'not': False,
@@ -220,6 +228,27 @@ def actor_flow():
 	return config
 
 class ActorConditionTests(unittest.TestCase):
+	def test_default_available_actions_honors_partial_guard(self):
+		config = flow()
+		config['actions']['重开'] = 'reopen'
+		config['guards'] = [{'plugin': 'actor_condition', 'config': {
+			'catalog': {'fields': [{'name': 'level', 'label': '级别', 'dataType': 'string'}]},
+			'fields': {'level': 'attributes.level'},
+			'rule': {'combinator': 'and', 'not': False,
+				'rules': [{'field': 'level', 'operator': '=', 'value': 'manager'}]},
+			'actions': ['reopen'], 'triggers': ['user'],
+		}}]
+		flows = load(config)
+		worker = ctx(tags=frozenset({'worker'}))
+		item = flows.act(None, Request(action='create', item_id='available', flow_key='condition',
+			attributes={'source': 'lead'}), worker).patch.item
+		closed = act(flows, item, '处置', worker).patch.item
+		self.assertNotIn('重开', [request.action for request in flows.available_actions(closed, worker)])
+		self.assertIn('重开', [request.action for request in flows.available_actions(closed, MANAGER)])
+		precise = Request(action='重开', target=Target(stage='inbox'))
+		self.assertEqual(flows.available_actions(closed, worker, requests=[precise]), ())
+		self.assertEqual(flows.act(closed, precise, worker).rejection.code, 'actor.condition')
+
 	def test_tags_source(self):
 		config = actor_flow()
 		config['guards'][0]['config'].update(
