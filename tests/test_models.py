@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
 
-from axc_relay_engine import ActionResult, Actor, NeedModel, Timer, TimerAction, WorkItem
+from axc_relay_engine import Actor, Timer, TimerAction, WorkItem
 
 class ModelTests(unittest.TestCase):
 	def test_json_roundtrip_has_no_protocol_revision(self):
@@ -26,9 +26,3 @@ class ModelTests(unittest.TestCase):
 		with self.assertRaises(ValidationError):
 			Timer(timer_key='t', action=action,
 				due_at=datetime(2026, 11, 25, tzinfo=timezone.utc), remaining=timedelta(seconds=1))
-
-	def test_pending_preserves_model_request(self):
-		request = NeedModel(request_id='id', model='model', prompt='question', response_schema={})
-		result = ActionResult(decision='pending', model_requests=(request,))
-		self.assertEqual(ActionResult.model_validate_json(result.model_dump_json()), result)
-		self.assertIsNone(result.patch)

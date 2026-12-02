@@ -6,7 +6,9 @@ Pure-computation, plugin-driven work-item relay engine. Mechanisms belong to the
 
 Project principle: **code is liability, functionality is value. Simple, stable, hard to misuse.** No state-machine framework, internal message queue, background scheduler, or business version fields.
 
-Current status: nine primitives, fixed execution order, multi-task completion, invariants, records, timers, flow loading, candidate projection, claiming, rescue, intake and two-phase AI pending. Fourteen preset plugins are included; the four condition plugins call AxcEval 0.3.0 directly. The plugin scope of stages 1 and 2 is complete.
+Current status: nine primitives, fixed execution order, multi-task completion, invariants, records, timers, flow loading, candidate projection, claiming, rescue and intake. Fourteen preset plugins are included; the four condition plugins call AxcEval 0.4.0 `matches` directly. The plugin scope of stages 1 and 2 is complete.
+
+Processors, approval-based transfers and freezing are designed but not implemented. New items initialize release/reopen counters to zero; existing snapshots are never backfilled. See [delivery notes](docs/DELIVERY.md) for reviewed scope and unresolved items; passing existing tests does not establish acceptance of the complete design.
 
 ## Run
 
@@ -19,7 +21,7 @@ uv run python -m examples.minimal
 uv run python -m examples.scrm
 ```
 
-The project currently runs from the repository and produces no release artifact. Direct dependencies are pydantic and `axc_eval` 0.3.0. AxcEval is pinned per platform from GitHub Release wheels (macOS arm64, Linux x86_64/aarch64) and is not published on PyPI.
+The project currently runs from the repository and produces no release artifact. Direct dependencies are pydantic and `axc_eval` 0.4.0. AxcEval is pinned per platform from GitHub Release wheels (macOS arm64, Linux x86_64/aarch64) and is not published on PyPI.
 
 ## Use
 
@@ -37,7 +39,6 @@ Runnable examples: [examples/minimal.py](examples/minimal.py) uses a host fixed 
 
 - `accepted`: the host persists `result.patch.item`, records, timer commands, effects and the new candidate set in its transaction.
 - `rejected`: a business rejection; read `rejection`; there is no committable change.
-- `pending`: the host runs `model_requests`, places answers by request_id into `ctx.ai_answers`, and retries the same request against the authoritative work item; there is no intermediate engine state.
 
 The engine does not own work items stored in a database. `pick_next` takes `PickCandidate(candidate=..., item=...)`; eligibility is rechecked during execution. Candidate output is the complete current set for that work item; the host replaces the old index entry and removes it when the set is empty.
 
@@ -45,7 +46,7 @@ The engine does not own work items stored in a database. `pick_next` takes `Pick
 
 Implemented: `tag_eligibility`, `holding_limit`, `release_cooldown`, `schema_form`, `result_map`, `single_task`, `follow_deadline`, `fifo`, `priority_aging`, `emit_events`, `condition_entry`, `condition_outcome`, `condition_reopen`, `actor_condition`.
 
-All four condition plugins call AxcEval directly: `rule` uses `matches`; `condition_entry`, `condition_outcome` and `condition_reopen` also accept `decision` for the two-phase `evaluate_decision` pending flow. See [docs/API.md](docs/API.md) for catalogs, field sources, model allowlists and rejection semantics.
+All four condition plugins evaluate their `rule` with AxcEval `matches`. AxcEval 0.4.0 removed the AI decision API, so the engine has no model pending flow. See [docs/API.md](docs/API.md) for catalogs, field sources and rejection semantics.
 
 ## Docs
 

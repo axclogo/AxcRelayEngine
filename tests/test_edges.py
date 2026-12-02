@@ -4,7 +4,7 @@ from pydantic import BaseModel, ValidationError
 
 from axc_relay_engine import (
 	Action, ActionResult, Actor, Candidate, Decision, EmptyConfig, FlowConfigError, HostData,
-	InputContractError, IntakePlan, ItemPatch, MergeDecision, ModelRequests, NeedModel, Outcome, PickCandidate,
+	InputContractError, IntakePlan, ItemPatch, MergeDecision, Outcome, PickCandidate,
 	Plugin, PluginCall, PluginContractError, PluginRegistry, Rejection, Request, Target, Timer, TimerAction,
 	TimerCommand, WorkItem,
 )
@@ -18,7 +18,7 @@ from axc_relay_engine.state import check_item, changed
 from axc_relay_engine.testing import NOW, act, create, ctx, definition, engine, loaded, spec
 from axc_relay_engine.timing import apply_commands
 from tests.test_condition_presets import (
-	WORKER, decision as condition_decision, flow as condition_flow, load as load_condition,
+	WORKER, flow as condition_flow, load as load_condition,
 )
 from tests.test_scheduling import HostCompletion, HostGroup
 
@@ -65,58 +65,6 @@ class FalseGuard(Plugin):
 	def decide(self, call):
 		return Decision(value=False)
 
-class AnswerGuard(Plugin):
-	name = 'edge_answer_guard'
-	slot = 'guard'
-	config_schema = EmptyConfig
-
-	def decide(self, call):
-		return Decision(value=True, ai_answers={'x': {'ok': True}})
-
-class EmptyModelEntry(Plugin):
-	name = 'edge_empty_model_entry'
-	slot = 'entry'
-	config_schema = EmptyConfig
-
-	@property
-	def uses_model(self):
-		return True
-
-	def targets(self):
-		return (Target(stage='nurture'),)
-
-	def decide(self, call):
-		return ModelRequests(model_requests=())
-
-class ConflictModelEntry(EmptyModelEntry):
-	name = 'edge_conflict_model_entry'
-
-	def decide(self, call):
-		first = NeedModel(request_id='x', model='a', prompt='p', response_schema={})
-		second = NeedModel(request_id='x', model='b', prompt='p', response_schema={})
-		return ModelRequests(model_requests=(first, second))
-
-class AnswerEntry(EmptyModelEntry):
-	name = 'edge_answer_entry'
-
-	def decide(self, call):
-		return Decision(value='nurture', ai_answers={'x': {'ok': True}})
-
-class ModelReopen(Plugin):
-	name = 'edge_model_reopen'
-	slot = 'reopen'
-	config_schema = EmptyConfig
-
-	@property
-	def uses_model(self):
-		return True
-
-	def targets(self):
-		return (Target(stage='nurture'),)
-
-	def decide(self, call):
-		return NeedModel(request_id='x', model='m', prompt='p', response_schema={})
-
 class UndeclaredRescue(Plugin):
 	name = 'edge_undeclared_rescue'
 	slot = 'reopen'
@@ -125,18 +73,6 @@ class UndeclaredRescue(Plugin):
 	def decide(self, call):
 		return Decision(value=Target(stage='nurture'))
 
-class ModelOrder(Plugin):
-	name = 'edge_model_order'
-	slot = 'order'
-	config_schema = EmptyConfig
-
-	@property
-	def uses_model(self):
-		return True
-
-	def decide(self, call):
-		return NeedModel(request_id='x', model='m', prompt='p', response_schema={})
-
 class SourceIntake(Plugin):
 	name = 'edge_source_intake'
 	slot = 'intake'
@@ -144,18 +80,6 @@ class SourceIntake(Plugin):
 
 	def decide(self, call):
 		return Decision(value=())
-
-class ModelMerge(Plugin):
-	name = 'edge_model_merge'
-	slot = 'merge'
-	config_schema = EmptyConfig
-
-	@property
-	def uses_model(self):
-		return True
-
-	def decide(self, call):
-		return NeedModel(request_id='x', model='m', prompt='p', response_schema={})
 
 class HostA(Plugin):
 	name = 'edge_host_a'
@@ -219,41 +143,6 @@ class RuntimeEdgeTests(unittest.TestCase):
 		config['guards'].append(spec('edge_false_guard'))
 		with self.assertRaises(PluginContractError):
 			create(loaded(FalseGuard, config=config))
-		config = definition()
-		config['guards'].append(spec('edge_answer_guard'))
-		with self.assertRaises(PluginContractError):
-			create(loaded(AnswerGuard, config=config))
-
-	def test_model_request_contracts(self):
-		config = definition()
-		config['entry'] = spec('edge_empty_model_entry')
-		with self.assertRaises(PluginContractError):
-			create(loaded(EmptyModelEntry, config=config))
-		config = definition()
-		config['entry'] = spec('edge_conflict_model_entry')
-		with self.assertRaises(PluginContractError):
-			create(loaded(ConflictModelEntry, config=config))
-		config = definition()
-		config['entry'] = spec('edge_answer_entry')
-		with self.assertRaises(PluginContractError):
-			create(loaded(AnswerEntry, config=config))
-
-	def test_model_plugin_without_context_and_candidate_failure(self):
-		config = definition()
-		config['queues'][2]['claim'] = 'pick_any'
-		config['queues'][2]['reopen'] = spec('edge_model_reopen')
-		flows = loaded(ModelReopen, config=config)
-		item = act(flows, create(flows).patch.item, 'claim').patch.item
-		closed = changed(item, status='closed', outcome='disposed', closed_at=NOW, tasks=())
-		with self.assertRaises(InputContractError):
-			flows.project(closed)
-		config = definition()
-		config['queues'] = config['queues'][:2]
-		config['queues'][0]['order'] = spec('edge_model_order')
-		base = loaded()
-		item = create(base).patch.item
-		flows = loaded(ModelOrder, config=config)
-		self.assertIsInstance(flows.project(item, ctx()), ModelRequests)
 
 class StateEdgeTests(unittest.TestCase):
 	def test_check_item_errors(self):
@@ -334,8 +223,6 @@ class BuiltinEdgeTests(unittest.TestCase):
 		with self.assertRaises(ValidationError):
 			ConditionConfig(catalog={'fields': []}, fields={})
 		with self.assertRaises(ValidationError):
-			ConditionConfig(catalog={'fields': []}, fields={}, decision={'model': 'm'}, models=['m', 'm'])
-		with self.assertRaises(ValidationError):
 			ActorConditionConfig(catalog={'fields': []}, fields={}, rule={'combinator': 'and', 'not': False, 'rules': []},
 				actions=[], triggers=['user'])
 		with self.assertRaises(ValidationError):
@@ -344,23 +231,10 @@ class BuiltinEdgeTests(unittest.TestCase):
 		closed = WorkItem(item_id='x', flow_key='f', stage_key='s', status='closed', outcome='disposed', closed_at=NOW)
 		self.assertEqual(PriorityAging(AgingConfig(minutes_per_level=60)).decide(PluginCall(item=closed)).value, NOW)
 
-	def test_condition_entry_input_and_reopen_pending(self):
+	def test_condition_entry_input(self):
 		flows = load_condition(condition_flow())
 		with self.assertRaises(InputContractError):
 			flows.route_entry(['condition'], [], WORKER)
-		config = condition_flow()
-		config['queues'][1]['claim'] = 'pick_any'
-		config['queues'][1]['reopen']['config'] = {
-			'catalog': {'fields': [{'name': 'outcome', 'label': 'O', 'dataType': 'string'}]},
-			'fields': {'outcome': 'outcome'}, 'decision': condition_decision('outcome'),
-			'models': ['m'], 'locale': 'en', 'target': {'stage': 'inbox'},
-		}
-		flows = load_condition(config)
-		item = flows.act(None, Request(action='create', item_id='pending', flow_key='condition',
-			attributes={'source': 'lead'}), WORKER).patch.item
-		closed = changed(item, status='closed', outcome='disposed', closed_at=NOW, tasks=())
-		self.assertIsInstance(flows.project(closed, WORKER), ModelRequests)
-
 class FlowEdgeTests(unittest.TestCase):
 	def setUp(self):
 		self.flows = loaded()
@@ -444,14 +318,6 @@ class FlowEdgeTests(unittest.TestCase):
 
 	def test_reopen_edges(self):
 		config = condition_flow()
-		config['queues'][1]['claim'] = 'pick_any'
-		config['queues'][1]['order'] = spec('edge_model_order')
-		flows = loaded(ModelOrder, config=config)
-		item = flows.act(None, Request(action='create', item_id='projection', flow_key='condition',
-			attributes={'source': 'lead'}), WORKER).patch.item
-		closed = changed(item, status='closed', outcome='disposed', closed_at=NOW, tasks=())
-		self.assertIsInstance(flows.project(closed, WORKER), ModelRequests)
-		config = condition_flow()
 		config['guards'] = [{'plugin': 'actor_condition', 'config': {
 			'catalog': {'fields': [{'name': 'level', 'label': '级别', 'dataType': 'string'}]},
 			'fields': {'level': 'attributes.level'},
@@ -506,11 +372,6 @@ class FlowEdgeTests(unittest.TestCase):
 			flows.plan_intake('missing', {}, ctx())
 		with self.assertRaises(InputContractError):
 			flows.resolve_intake(IntakePlan(item_id='x', flow_key='missing', attributes={}), [], ctx())
-		config = definition()
-		config['merge'] = spec('edge_model_merge')
-		flows = loaded(ModelMerge, config=config)
-		result = flows.resolve_intake(IntakePlan(item_id='x', flow_key='lead_a', attributes={}), [], ctx())
-		self.assertIsInstance(result, ModelRequests)
 		config = definition()
 		config['actions']['创建'] = 'create'
 		config['actions']['计时'] = 'timer_fire'

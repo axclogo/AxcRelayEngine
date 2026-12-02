@@ -24,7 +24,7 @@ def clear_timer(item, key):
 	return item
 
 def apply_command(item, command, now):
-	target = find_task(item, command.task_key) if command.task_key else item
+	target = find_task(item, command.task_key) if command.task_key is not None else item
 	if target is None:
 		raise PluginContractError('Timer target task does not exist')
 	operation = command.operation
@@ -35,18 +35,18 @@ def apply_command(item, command, now):
 		if command.due_at is None or command.action is None:
 			raise PluginContractError('set requires due_at and action')
 		item = clear_timer(item, command.timer_key)
-		target = find_task(item, command.task_key) if command.task_key else item
+		target = find_task(item, command.task_key) if command.task_key is not None else item
 		timers = {timer.timer_key: timer for timer in target.timers}
 		timers[command.timer_key] = Timer(timer_key=command.timer_key, action=command.action, due_at=command.due_at)
 		result = changed(target, timers=tuple(timers.values()))
-		return replace_task(item, result) if command.task_key else result
+		return replace_task(item, result) if command.task_key is not None else result
 	timers = {timer.timer_key: timer for timer in target.timers}
 	previous = timers.get(command.timer_key)
 	if command.due_at is not None or command.action is not None:
 		raise PluginContractError('Only set may supply due_at and action')
 	update_timer(timers, command, previous, now)
 	result = changed(target, timers=tuple(timers.values()))
-	return replace_task(item, result) if command.task_key else result
+	return replace_task(item, result) if command.task_key is not None else result
 
 
 def update_timer(timers, command, previous, now):

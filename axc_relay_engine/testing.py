@@ -99,14 +99,15 @@ def engine(*plugins):
 
 
 def loaded(*plugins, config=None):
-	return engine(*plugins).load_flows([config or definition()])
+	return engine(*plugins).load_flows([config if config is not None else definition()])
 
 
 def create(flows, context=None, item_id='lead1'):
-	return flows.act(None, Request(action='create', flow_key='lead_a', item_id=item_id), context or ctx())
+	return flows.act(None, Request(action='create', flow_key='lead_a', item_id=item_id),
+		context if context is not None else ctx())
 
 
 def act(flows, item, action, context=None, **kwargs):
 	if action in ('claim', 'assign', 'release', 'submit', '跟进') and 'task_key' not in kwargs:
 		kwargs['task_key'] = item.tasks[0].task_key
-	return flows.act(item, Request(action=action, **kwargs), context or ctx())
+	return flows.act(item, Request(action=action, **kwargs), context if context is not None else ctx())

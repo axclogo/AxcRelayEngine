@@ -19,7 +19,7 @@ def check_action(item, action, ctx, flow, pickup=False):
 		return None
 	if item.status != 'open':
 		return rejected('item.closed', '工作项已关闭')
-	if primitive in ('move', 'close', 'timer_fire'):
+	if primitive in ('move', 'close'):
 		return None
 	task = find_task(item, action.task_key)
 	if task is None:

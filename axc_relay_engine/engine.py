@@ -86,14 +86,14 @@ class Engine:
 			raise FlowConfigError('Duplicate outcomes')
 
 	def validate_flow(self, flow, flows):
-		for (scope, slot), plugins in flow.plugins.items():
+		for (_, slot), plugins in flow.plugins.items():
 			for plugin in plugins:
 				for target in plugin.targets():
 					self.validate_target(flow, flows, target)
 				if set(plugin.outcomes()) - set(flow.definition.outcomes):
 					raise FlowConfigError(f'{plugin.name} references undeclared outcomes')
 				if slot == 'reopen':
-					self.validate_rescue(flow, flows, plugin, scope)
+					self.validate_rescue(flow, flows, plugin)
 		for stage in flow.stages.values():
 			self.validate_stage(flow, stage)
 		for queue in flow.queues.values():
@@ -111,7 +111,7 @@ class Engine:
 
 	@staticmethod
 	def validate_target(flow, flows, target):
-		key = target.flow or flow.definition.flow_key
+		key = target.flow if target.flow is not None else flow.definition.flow_key
 		if key not in flows or target.stage not in flows[key].stages:
 			raise FlowConfigError(f'Unknown target: {key}/{target.stage}')
 
@@ -125,42 +125,21 @@ class Engine:
 			raise FlowConfigError('Exactly multi-task stages require completion')
 		if tasks.multiple_tasks and 'release' in flow.one(stage.key, 'outcome').followups():
 			raise FlowConfigError('Multi-task outcome cannot release')
+		for key in self.validate_task_queues(flow, tasks):
+			keys = [timer for plugin in flow.chain('timer', stage.key, key) for timer in plugin.timer_keys()]
+			if len(keys) != len(set(keys)):
+				raise FlowConfigError('Overlapping timer producers')
+	@staticmethod
+	def validate_task_queues(flow, tasks):
 		queues = tasks.queues()
 		for key in queues:
 			if key not in flow.queues or flow.queues[key].kind != 'task':
 				raise FlowConfigError(f'Invalid task queue: {key}')
-		for key in queues:
-			plugins = flow.chain('timer', stage.key, key)
-			keys = [timer for plugin in plugins for timer in plugin.timer_keys()]
-			if len(keys) != len(set(keys)):
-				raise FlowConfigError('Overlapping timer producers')
-			if flow.queues[key].claim == 'pick_next':
-				self.check_sync((tasks,) + self.claim_plugins(flow, stage.key, key))
-				if tasks.multiple_tasks:
-					for other in queues:
-						if other != key:
-							self.check_sync((flow.one(other, 'eligibility'), flow.one(other, 'order')))
+		return queues
 
 	@staticmethod
-	def claim_plugins(flow, stage, queue):
-		plugins = flow.chain('timer', stage, queue) + flow.chain('effect', stage, queue)
-		return plugins + (flow.one(queue, 'eligibility'), flow.one(queue, 'order'))
-
-	def validate_rescue(self, flow, flows, plugin, scope):
-		queue = flow.queues[scope]
-		if queue.claim == 'pick_next':
-			self.check_sync((plugin,))
+	def validate_rescue(flow, flows, plugin):
 		for target in plugin.targets():
-			destination = flows[target.flow or flow.definition.flow_key]
-			tasks = destination.one(target.stage, 'stage_tasks')
-			if tasks.multiple_tasks:
+			key = target.flow if target.flow is not None else flow.definition.flow_key
+			if flows[key].one(target.stage, 'stage_tasks').multiple_tasks:
 				raise FlowConfigError('Reopen queues require a single-task target')
-			if queue.claim == 'pick_next':
-				self.check_sync((plugin, tasks) + self.claim_plugins(flow, target.stage, scope))
-				for key in tasks.queues():
-					self.check_sync(self.claim_plugins(destination, target.stage, key))
-
-	@staticmethod
-	def check_sync(plugins):
-		if any(plugin.uses_model for plugin in plugins):
-			raise FlowConfigError('pick_next path cannot use models')

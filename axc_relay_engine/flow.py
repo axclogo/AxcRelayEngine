@@ -3,14 +3,14 @@ from typing import get_args
 from pydantic import ValidationError
 
 from axc_relay_engine.contracts import (
-	Action, ActionResult, Candidate, EngineContext, EntryMatch, IntakePlan, ModelRequests, PickCandidate,
+	Action, ActionResult, Candidate, EngineContext, EntryMatch, IntakePlan, PickCandidate,
 	PluginCall, Primitive, Request, WorkItem,
 )
 from axc_relay_engine.errors import FlowConfigError, InputContractError, PluginContractError
 from axc_relay_engine.execution import Execution
 from axc_relay_engine.preconditions import check_action, rejected
 from axc_relay_engine.runtime import Calls
-from axc_relay_engine.state import check_item, find_task
+from axc_relay_engine.state import check_item, find_task, find_timer
 
 class FlowSet:
 	__slots__ = ('_flows',)
@@ -26,7 +26,7 @@ class FlowSet:
 		return tuple(flow.definition.model_copy(deep=True) for flow in self._flows.values())
 
 	def target(self, flow, target):
-		key = target.flow or flow.definition.flow_key
+		key = target.flow if target.flow is not None else flow.definition.flow_key
 		if key not in self._flows or target.stage not in self._flows[key].stages:
 			raise InputContractError(f'Unknown target: {key}/{target.stage}')
 		return self._flows[key], self._flows[key].stages[target.stage]
@@ -35,7 +35,7 @@ class FlowSet:
 		item, request, ctx = self.inputs(item, request, ctx)
 		flow = self._flows[item.flow_key if item else request.flow_key]
 		action = self.action(flow, request)
-		self.check_request(item, request, action)
+		self.check_request(request, action)
 		return Execution(self, ctx, request, item).run(action)
 
 	def inputs(self, item, request, ctx):
@@ -58,7 +58,7 @@ class FlowSet:
 		if primitive not in get_args(Primitive):
 			raise InputContractError(f'Unknown action: {request.action}')
 		outcome = request.outcome
-		if not isinstance(definition, str) and definition.outcome:
+		if not isinstance(definition, str) and definition.outcome is not None:
 			if outcome is not None and outcome != definition.outcome:
 				raise InputContractError('Request contradicts the configured action outcome')
 			outcome = definition.outcome
@@ -66,13 +66,13 @@ class FlowSet:
 			target=request.target, outcome=outcome, result_key=request.result_key, form_values=request.form_values)
 
 	@staticmethod
-	def check_request(item, request, action):
+	def check_request(request, action, rescue=False):
 		primitive = action.primitive
 		if primitive == 'create' and (not request.item_id or not request.flow_key):
 			raise InputContractError('create requires item_id and flow_key')
-		if primitive != 'create' and (request.item_id or request.flow_key or request.attributes):
+		if primitive != 'create' and (request.item_id is not None or request.flow_key is not None or request.attributes):
 			raise InputContractError('Only create may supply item_id, flow_key and attributes')
-		if (primitive in ('move', 'reopen')) != (action.target is not None):
+		if (primitive == 'move' or (primitive == 'reopen' and not rescue)) != (action.target is not None):
 			raise InputContractError('Only move and explicit reopen require a target')
 		if (primitive == 'close') != (action.outcome is not None):
 			raise InputContractError('Only close requires an outcome')
@@ -96,8 +96,6 @@ class FlowSet:
 			if key not in self._flows:
 				raise InputContractError(f'Unknown flow: {key}')
 			stage = calls.invoke(self._flows[key].one('', 'entry'), PluginCall(data=input, ctx=ctx))
-			if calls.requests:
-				return calls.pending()
 			if stage is not None:
 				self.check_entry(self._flows[key], stage)
 				return EntryMatch(flow_key=key, stage_key=stage)
@@ -114,9 +112,7 @@ class FlowSet:
 		item = self.parse(WorkItem, item)
 		ctx = self.parse(EngineContext, ctx) if ctx is not None else None
 		check_item(item, self._flows)
-		calls = Calls()
-		candidates = self._project(item, ctx, calls)
-		return calls.pending() if calls.requests else candidates
+		return self._project(item, ctx, Calls())
 
 	def _project(self, item, ctx, calls):
 		flow = self._flows[item.flow_key]
@@ -125,9 +121,7 @@ class FlowSet:
 			for task in item.tasks:
 				if task.status == 'waiting':
 					call = PluginCall(item=item, task=task, ctx=ctx)
-					candidate = self._candidate(flow, flow.queues[task.queue_key], call, calls)
-					if candidate:
-						candidates.append(candidate)
+					candidates.append(self._candidate(flow, flow.queues[task.queue_key], call, calls))
 		else:
 			for queue in flow.queues.values():
 				if queue.kind != 'reopen':
@@ -136,9 +130,7 @@ class FlowSet:
 				target = calls.invoke(plugin, PluginCall(item=item, ctx=ctx))
 				if target is not None:
 					self.check_reopen_target(plugin, target)
-					candidate = self._candidate(flow, queue, PluginCall(item=item, ctx=ctx), calls)
-					if candidate:
-						candidates.append(candidate)
+					candidates.append(self._candidate(flow, queue, PluginCall(item=item, ctx=ctx), calls))
 		return tuple(candidates)
 
 	@staticmethod
@@ -146,8 +138,6 @@ class FlowSet:
 		item, task = call.item, call.task
 		tags = calls.invoke(flow.one(queue.key, 'eligibility'), call)
 		rank = calls.invoke(flow.one(queue.key, 'order'), call)
-		if tags is None or rank is None:
-			return None
 		return Candidate(kind=queue.kind, item_id=item.item_id,
 			task_key=task.task_key if task else None, queue_key=queue.key, rank=rank, eligibility_tags=tags)
 
@@ -175,9 +165,8 @@ class FlowSet:
 				if task is None or task.queue_key != candidate.queue_key:
 					continue
 				request = Request(action='claim', task_key=task.task_key)
-				result = Execution(self, ctx, request, item).run(self.action(flow, request), pickup=True)
-			if result.decision == 'pending':
-				raise PluginContractError('pick_next must not return pending')
+				action = Action(primitive='claim', display_action='claim', task_key=task.task_key)
+				result = Execution(self, ctx, request, item).run(action, pickup=True)
 			if result.decision == 'accepted':
 				return result
 		return ActionResult(decision='rejected', rejection=rejected('queue.exhausted', '本批候选均不可领取'))
@@ -196,11 +185,11 @@ class FlowSet:
 		self.check_reopen_target(plugin, target)
 		action = self.derived_action(flow, 'reopen', target=target)
 		tags = execution.calls.invoke(flow.one(candidate.queue_key, 'eligibility'), PluginCall(item=item, ctx=ctx))
-		if tags is None or not tags.issubset(ctx.actor.tags):
+		if not tags.issubset(ctx.actor.tags):
 			return ActionResult(decision='rejected', rejection=rejected('queue.eligibility', '不具备挽回资格'))
 		execution.guard_queue = candidate.queue_key
 		execution.execute(action)
-		if not execution.rejection and not execution.calls.requests:
+		if not execution.rejection:
 			task = execution.item.tasks[0]
 			execution.execute(self.derived_action(execution.flow, 'claim', task_key=task.task_key), pickup='rescue')
 		return execution.finish()
@@ -220,25 +209,27 @@ class FlowSet:
 			raise PluginContractError('reopen returned an undeclared target')
 
 	def available_actions(self, item, ctx, requests=None):
+		item = self.parse(WorkItem, item)
+		ctx = self.parse(EngineContext, ctx)
 		check_item(item, self._flows)
 		flow = self._flows[item.flow_key]
 		precise = requests is not None
 		requests = requests if precise else self.action_requests(flow, item)
 		available = []
 		for request in requests:
-			_, request, context = self.inputs(item, request, ctx)
+			request = self.parse(Request, request)
 			action = self.action(flow, request)
 			if precise:
-				self.check_request(item, request, action)
-			if check_action(item, action, context, flow):
+				self.check_request(request, action)
+			if check_action(item, action, ctx, flow):
 				continue
-			execution = Execution(self, context, request, item)
+			execution = Execution(self, ctx, request, item)
 			if precise or action.primitive == 'assign':
 				action = execution.prepare(action)
-			if not execution.rejection and not execution.calls.requests:
+			if not execution.rejection:
 				partial = not precise and action.primitive in ('submit', 'move', 'reopen')
 				execution.guards(action, partial=partial)
-				if not execution.rejection and not execution.calls.requests:
+				if not execution.rejection:
 					available.append(request)
 		return tuple(available)
 
@@ -255,30 +246,68 @@ class FlowSet:
 
 	def required_host_data(self, item_or_candidate, request):
 		request = self.parse(Request, request)
-		item = item_or_candidate.item if isinstance(item_or_candidate, PickCandidate) else item_or_candidate
+		item = item_or_candidate
+		candidate = item if isinstance(item, Candidate) else None
+		if isinstance(item, PickCandidate):
+			entry = self.parse(PickCandidate, item)
+			item, candidate = entry.item, entry.candidate
 		if isinstance(item, Candidate):
+			item = self.parse(Candidate, item)
 			pending = self.candidate_scopes(item)
 			key = pending[0][0]
 		else:
+			if item is not None:
+				item = self.parse(WorkItem, item)
+				check_item(item, self._flows)
 			key = item.flow_key if item else request.flow_key
 			pending = [(key, item.stage_key if item else '')]
 		if key not in self._flows:
 			raise InputContractError(f'Unknown flow: {key}')
 		flow = self._flows[key]
-		seen, requirements = set(), {}
-		if request.target:
-			destination, stage = self.target(flow, request.target)
-			pending.append((destination.definition.flow_key, stage.key))
-		while pending:
-			key, stage = pending.pop()
-			if (key, stage) in seen:
-				continue
-			seen.add((key, stage))
-			current = self._flows[key]
-			for plugin in self.scope_plugins(current, stage):
+		action = self.action(flow, request)
+		rescue = candidate is not None and candidate.kind == 'reopen' and action.primitive == 'reopen'
+		self.check_request(request, action, rescue=rescue)
+		if action.primitive == 'timer_fire':
+			if not isinstance(item, WorkItem):
+				raise InputContractError('Timer preflight requires a work item snapshot')
+			timer = find_timer(item, action.task_key, request.timer_key)
+			if timer is None or timer.due_at is None or timer.due_at != request.due_at:
+				return ()
+			action = timer.action
+		requirements = {}
+		for key, stage in pending:
+			for plugin in self.request_plugins(self._flows[key], stage, action, candidate):
 				self.add_requirements(requirements, plugin)
-				pending.extend((target.flow or key, target.stage) for target in plugin.targets())
 		return tuple(requirements.values())
+
+	def request_plugins(self, flow, stage, action, candidate):
+		plugins = list(self.scope_plugins(flow, stage))
+		if action.primitive in ('close', 'submit'):
+			for queue in flow.queues.values():
+				if queue.kind == 'reopen':
+					plugins.extend(flow.one(queue.key, slot) for slot in ('reopen', 'eligibility', 'order'))
+		if action.primitive == 'reopen' and candidate is not None and candidate.kind == 'reopen':
+			queue = flow.queues.get(candidate.queue_key)
+			if queue is None or queue.kind != 'reopen':
+				raise InputContractError('Unknown reopen candidate queue')
+			plugins.extend(plugin for (scope, slot), group in flow.plugins.items()
+				if scope == queue.key for plugin in group)
+		for target in self.request_targets(flow, stage, action, candidate):
+			destination, target_stage = self.target(flow, target)
+			plugins.extend(self.scope_plugins(destination, target_stage.key))
+		return tuple(plugins)
+
+	@staticmethod
+	def request_targets(flow, stage, action, candidate):
+		if action.target is not None:
+			return (action.target,)
+		if action.primitive == 'create':
+			return flow.one('', 'entry').targets()
+		if action.primitive == 'submit':
+			return flow.one(stage, 'outcome').targets()
+		if action.primitive == 'reopen' and candidate is not None and candidate.kind == 'reopen':
+			return flow.one(candidate.queue_key, 'reopen').targets()
+		return ()
 
 	def candidate_scopes(self, candidate):
 		flows = [flow for flow in self._flows.values() if candidate.queue_key in flow.queues]
@@ -294,7 +323,6 @@ class FlowSet:
 		scopes = {'', stage}
 		if stage:
 			scopes.update(flow.one(stage, 'stage_tasks').queues())
-		scopes.update(queue.key for queue in flow.queues.values() if queue.kind == 'reopen')
 		return tuple(plugin for (scope, slot), plugins in flow.plugins.items() if scope in scopes for plugin in plugins)
 
 	@staticmethod
@@ -320,7 +348,7 @@ class FlowSet:
 			raise InputContractError('source_key must identify exactly one configured intake')
 		calls = Calls()
 		plans = calls.invoke(plugins[0], PluginCall(data=raw_input, ctx=ctx))
-		return calls.pending() if calls.requests else plans
+		return plans
 
 	def resolve_intake(self, plan, matches, ctx):
 		plan = self.parse(IntakePlan, plan)
@@ -328,15 +356,13 @@ class FlowSet:
 		if plan.flow_key not in self._flows:
 			raise InputContractError(f'Unknown intake flow: {plan.flow_key}')
 		flow = self._flows[plan.flow_key]
+		request = Request(action='create', item_id=plan.item_id, flow_key=plan.flow_key, attributes=plan.attributes)
+		execution = Execution(self, ctx, request, None)
 		if flow.definition.merge != 'none':
-			calls = Calls()
+			calls = execution.calls
 			decision = calls.invoke(flow.one('', 'merge'), PluginCall(data=(plan, matches), ctx=ctx))
-			if calls.requests:
-				return calls.pending()
 			if decision.decision != 'create':
 				return decision
-		result = self.act(None, Request(action='create', item_id=plan.item_id,
-			flow_key=plan.flow_key, attributes=plan.attributes), ctx)
-		if result.decision == 'pending':
-			return ModelRequests(model_requests=result.model_requests)
-		return result
+		action = Action(primitive='create', display_action='create')
+		self.check_request(request, action)
+		return execution.run(action)

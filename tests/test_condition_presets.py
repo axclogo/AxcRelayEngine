@@ -1,10 +1,9 @@
 import unittest
 
 from axc_relay_engine import (
-	Actor, Engine, EngineContext, FlowConfigError, InputContractError, IntakePlan, ModelRequests, PickCandidate,
+	Actor, Engine, EngineContext, FlowConfigError, InputContractError, PickCandidate,
 	PluginRegistry, PRESET_PLUGINS, Request, Target,
 )
-from axc_relay_engine.state import changed
 from examples.scrm import context as scrm_context, load_flows as scrm_flows, scenario
 from axc_relay_engine.testing import NOW, act, ctx, spec
 from tests.test_scheduling import HostCompletion, HostGroup
@@ -52,14 +51,6 @@ def flow():
 		'guards': [], 'timers': [],
 	}
 
-def decision(input_field='source', precondition=None):
-	return {
-		'model': 'm', 'precondition': precondition, 'input_fields': [input_field], 'instruction': 'Decide.',
-		'outputs': [],
-		'postcondition': {'combinator': 'and', 'not': False,
-			'rules': [{'field': 'ai.matched', 'operator': '=', 'value': True}]},
-	}
-
 def load(config=None, plugins=()):
 	registry = PluginRegistry()
 	registry.register_many(PRESET_PLUGINS)
@@ -72,13 +63,6 @@ def create(flows, attributes=None, context=None, item_id='item'):
 		attributes=attributes), context or ctx())
 	assert result.decision == 'accepted', result
 	return result.patch.item
-
-def decision_flow(precondition=None):
-	config = flow()
-	config['entry']['config'] = {'catalog': config['entry']['config']['catalog'],
-		'fields': {'source': 'attributes.source'}, 'decision': decision(precondition=precondition),
-		'models': ['m'], 'locale': 'en', 'stage': 'inbox'}
-	return config
 
 class ConditionEntryTests(unittest.TestCase):
 	def test_rule_entry_create_and_route(self):
@@ -95,52 +79,15 @@ class ConditionEntryTests(unittest.TestCase):
 		with self.assertRaises(ValueError):
 			create(flows, {'source': 1}, item_id='wrong_type')
 
-	def test_decision_pending_answer_and_invalid_answer(self):
-		flows = load(decision_flow())
-		pending = flows.act(None, Request(action='create', item_id='pending', flow_key='condition',
-			attributes={'source': 'lead'}), ctx())
-		self.assertEqual(pending.decision, 'pending')
-		self.assertIsNone(pending.patch)
-		self.assertIsInstance(flows.route_entry(['condition'], {'source': 'lead'}, ctx()), ModelRequests)
-		request = pending.model_requests[0]
-		answer = {'matched': True, 'reason': 'lead'}
-		accepted = flows.act(None, Request(action='create', item_id='answered', flow_key='condition',
-			attributes={'source': 'lead'}), ctx(ai_answers={request.request_id: answer}))
-		self.assertEqual(accepted.decision, 'accepted')
-		evidence = next(item for item in accepted.records[0].decided_by if item.plugin == 'condition_entry')
-		self.assertEqual(evidence.ai_answers, {request.request_id: answer})
-		matched = flows.route_entry(['condition'], {'source': 'lead'}, ctx(ai_answers={request.request_id: answer}))
-		self.assertEqual(matched.stage_key, 'inbox')
-		with self.assertRaises(ValueError):
-			flows.act(None, Request(action='create', item_id='invalid', flow_key='condition',
-				attributes={'source': 'lead'}), ctx(ai_answers={request.request_id: {'matched': True}}))
-
-	def test_resolve_intake_entry_pending_returns_model_requests(self):
-		flows = load(decision_flow())
-		result = flows.resolve_intake(IntakePlan(item_id='intake', flow_key='condition',
-			attributes={'source': 'lead'}), [], ctx())
-		self.assertIsInstance(result, ModelRequests)
-		self.assertEqual(len(result.model_requests), 1)
-
-	def test_decision_precondition_skips_without_model(self):
-		precondition = {'combinator': 'and', 'not': False,
-			'rules': [{'field': 'source', 'operator': '=', 'value': 'other'}]}
-		flows = load(decision_flow(precondition))
-		result = flows.act(None, Request(action='create', item_id='skip', flow_key='condition',
-			attributes={'source': 'lead'}), ctx())
-		self.assertEqual(result.rejection.code, 'entry.unmatched')
-		self.assertFalse(result.model_requests)
-
 class ConditionOutcomeTests(unittest.TestCase):
 	def test_counter_condition_switches_destination(self):
 		flows = load()
 		item = act(flows, create(flows, item_id='stay'), 'claim', WORKER).patch.item
-		item = changed(item, counters={'release': 0})
 		stayed = act(flows, item, 'submit', WORKER, result_key='继续')
 		self.assertEqual(stayed.decision, 'accepted')
 		self.assertEqual(stayed.patch.item.status, 'open')
 		self.assertEqual(stayed.patch.item.tasks[0].owner, 'alice')
-		self.assertEqual(stayed.patch.item.counters, {'release': 0})
+		self.assertEqual(stayed.patch.item.counters, {'release': 0, 'reopen': 0})
 		stayed_evidence = next(item for item in stayed.records[0].decided_by if item.plugin == 'condition_outcome')
 		self.assertEqual(stayed_evidence.rule_ref, 'unmatched')
 
@@ -151,28 +98,9 @@ class ConditionOutcomeTests(unittest.TestCase):
 		closed = act(flows, item, 'submit', WORKER, result_key='继续')
 		self.assertEqual(closed.patch.item.status, 'closed')
 		self.assertEqual(closed.patch.item.outcome, 'done')
-		self.assertEqual(closed.patch.item.counters, {'release': 1})
+		self.assertEqual(closed.patch.item.counters, {'release': 1, 'reopen': 0})
 		closed_evidence = next(item for item in closed.records[0].decided_by if item.plugin == 'condition_outcome')
 		self.assertEqual(closed_evidence.rule_ref, 'matched')
-
-	def test_decision_pending_then_answer(self):
-		config = flow()
-		config['stages'][0]['outcome'] = {'plugin': 'condition_outcome', 'config': {
-			'catalog': {'fields': [{'name': 'release_count', 'label': '回收', 'dataType': 'number'}]},
-			'fields': {'release_count': 'counters.release'}, 'decision': decision('release_count'),
-			'models': ['m'], 'locale': 'en', 'matched': {'close': 'done'}, 'unmatched': 'stay',
-		}}
-		flows = load(config)
-		item = act(flows, create(flows, item_id='outcome_decision'), 'claim', WORKER).patch.item
-		item = changed(item, counters={'release': 0})
-		pending = act(flows, item, 'submit', WORKER, result_key='继续')
-		self.assertEqual(pending.decision, 'pending')
-		self.assertIsNone(pending.patch)
-		request = pending.model_requests[0]
-		context = ctx(tags=frozenset({'worker'}), ai_answers={request.request_id: {'matched': True, 'reason': 'ok'}})
-		accepted = act(flows, item, 'submit', context, result_key='继续')
-		self.assertEqual(accepted.decision, 'accepted')
-		self.assertEqual((accepted.patch.item.status, accepted.patch.item.outcome), ('closed', 'done'))
 
 	def test_form_and_result_sources(self):
 		config = flow()
@@ -201,6 +129,22 @@ class ConditionOutcomeTests(unittest.TestCase):
 			load(config, (HostGroup, HostCompletion))
 
 class ConditionReopenTests(unittest.TestCase):
+	def test_first_rescue_reads_zero_and_next_rescue_reads_one(self):
+		config = flow()
+		config['queues'][1]['reopen']['config'].update(
+			catalog={'fields': [{'name': 'count', 'label': '挽回次数', 'dataType': 'number'}]},
+			fields={'count': 'counters.reopen'},
+			rule={'combinator': 'and', 'not': False,
+				'rules': [{'field': 'count', 'operator': '=', 'value': 0}]})
+		flows = load(config)
+		closed = act(flows, create(flows), 'close', outcome='disposed')
+		self.assertEqual(len(closed.candidates), 1)
+		rescued = flows.pick_next([PickCandidate(candidate=closed.candidates[0], item=closed.patch.item)], RESCUER)
+		self.assertEqual(rescued.patch.item.counters, {'release': 0, 'reopen': 1})
+		closed_again = act(flows, rescued.patch.item, 'close', RESCUER, outcome='disposed')
+		self.assertEqual(closed_again.candidates, ())
+		self.assertEqual(closed_again.patch.item.counters, {'release': 0, 'reopen': 1})
+
 	def test_only_matching_closed_items_are_candidates(self):
 		flows = load()
 		done = act(flows, create(flows, item_id='done'), 'claim', WORKER).patch.item
@@ -304,32 +248,15 @@ class ConditionConfigTests(unittest.TestCase):
 				with self.assertRaises(FlowConfigError):
 					load(config)
 
-	def test_decision_mode_configuration(self):
-		config = decision_flow()
-		config['entry']['config']['models'] = []
-		with self.assertRaises(FlowConfigError):
-			load(config)
-		config = flow()
-		config['entry']['config']['models'] = ['m']
-		with self.assertRaises(FlowConfigError):
-			load(config)
-		config = decision_flow()
-		config['entry']['config']['models'] = ['other']
-		with self.assertRaises(FlowConfigError):
-			load(config)
-		config = flow()
-		config['queues'][1]['reopen']['config'] = {
-			'catalog': {'fields': [{'name': 'outcome', 'label': '结局', 'dataType': 'string'}]},
-			'fields': {'outcome': 'outcome'}, 'decision': decision('outcome'),
-			'models': ['m'], 'locale': 'en', 'target': {'stage': 'inbox'},
-		}
-		with self.assertRaises(FlowConfigError):
-			load(config)
-		config = actor_flow()
-		config['guards'][0]['config']['decision'] = decision('level')
-		with self.assertRaises(FlowConfigError):
-			load(config)
-
+	def test_removed_ai_decision_options_are_rejected(self):
+		for slot, key in (('entry', None), ('guards', 0)):
+			for option, value in (('decision', {}), ('models', ['m']), ('locale', 'en')):
+				with self.subTest(slot=slot, option=option):
+					config = actor_flow() if slot == 'guards' else flow()
+					target = config['guards'][0] if key is not None else config['entry']
+					target['config'][option] = value
+					with self.assertRaises(FlowConfigError):
+						load(config)
 	def test_all_condition_plugins_are_registered(self):
 		names = {plugin.name for plugin in PRESET_PLUGINS}
 		self.assertTrue({'condition_entry', 'condition_outcome', 'condition_reopen', 'actor_condition'} <= names)
@@ -345,6 +272,7 @@ class ScrmEndToEndTests(unittest.TestCase):
 		self.assertEqual(result['rescued'].attributes, {'source': 'douyin'})
 		self.assertEqual((result['rescued'].status, result['rescued'].stage_key), ('open', 'nurture'))
 		self.assertEqual(result['rescued'].tasks[0].owner, 'carol')
+		self.assertGreaterEqual(result['rescued'].tasks[0].enqueued_at, result['disposed'].closed_at)
 
 	def test_route_entry_uses_the_same_condition(self):
 		flows = scrm_flows()

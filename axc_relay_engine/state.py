@@ -13,6 +13,11 @@ def find_task(item, key):
 	return next((task for task in item.tasks if task.task_key == key), None) if item else None
 
 
+def find_timer(item, task_key, timer_key):
+	target = find_task(item, task_key) if task_key is not None else item
+	return next((timer for timer in target.timers if timer.timer_key == timer_key), None) if target else None
+
+
 def replace_task(item, task):
 	return changed(item, tasks=tuple(task if old.task_key == task.task_key else old for old in item.tasks))
 

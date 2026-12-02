@@ -14,6 +14,35 @@ class CoreTests(unittest.TestCase):
 		self.flows = loaded()
 		self.item = create(self.flows).patch.item
 
+	def test_create_initializes_builtin_counters(self):
+		self.assertEqual(self.item.counters, {'release': 0, 'reopen': 0})
+
+	def test_counter_updates_do_not_fill_missing_keys(self):
+		owned = act(self.flows, self.item, 'claim').patch.item
+		closed = act(self.flows, self.item, 'close', outcome='disposed').patch.item
+		for primitive, item, counters, kwargs in (
+			('release', owned, {'reopen': 0}, {}),
+			('reopen', closed, {'release': 0}, {'target': Target(stage='nurture')}),
+		):
+			with self.subTest(primitive=primitive):
+				incomplete = changed(item, counters=counters)
+				with self.assertRaises(KeyError):
+					act(self.flows, incomplete, primitive, **kwargs)
+				self.assertEqual(incomplete.counters, counters)
+
+	def test_counters_accumulate_without_resetting_other_values(self):
+		item = self.item
+		for count in (1, 2):
+			context = ctx(now=NOW + timedelta(days=count))
+			owned = act(self.flows, item, 'claim', context).patch.item
+			released = act(self.flows, owned, 'release', context).patch.item
+			self.assertEqual(released.counters, {'release': count, 'reopen': count - 1})
+			self.assertEqual(owned.counters, {'release': count - 1, 'reopen': count - 1})
+			closed = act(self.flows, released, 'close', context, outcome='disposed').patch.item
+			item = act(self.flows, closed, 'reopen', context, target=Target(stage='nurture')).patch.item
+			self.assertEqual(item.counters, {'release': count, 'reopen': count})
+			self.assertEqual(closed.counters, released.counters)
+
 	def test_create_and_strict_input(self):
 		self.assertEqual(self.item.status, 'open')
 		self.assertEqual(self.item.tasks[0].status, 'waiting')
@@ -58,7 +87,7 @@ class CoreTests(unittest.TestCase):
 		self.assertEqual(act(self.flows, self.item, 'submit', result_key='继续').decision, 'rejected')
 
 	def test_move_close_reopen_and_preserve_attributes(self):
-		original = changed(self.item, attributes={'origin': 'test'}, counters={'release': 3})
+		original = changed(self.item, attributes={'origin': 'test'}, counters={'release': 3, 'reopen': 2, 'custom': 7})
 		moved = act(self.flows, original, 'move', target=Target(stage='sales')).patch.item
 		self.assertEqual(moved.stage_key, 'sales')
 		self.assertNotEqual(moved.tasks[0].task_key, original.tasks[0].task_key)
@@ -71,7 +100,7 @@ class CoreTests(unittest.TestCase):
 		self.assertEqual(act(self.flows, closed.patch.item, 'close', outcome='disposed').decision, 'rejected')
 		reopened = act(self.flows, closed.patch.item, 'reopen', target=Target(stage='nurture')).patch.item
 		self.assertEqual(reopened.attributes, original.attributes)
-		self.assertEqual(reopened.counters, {'release': 3, 'reopen': 1})
+		self.assertEqual(reopened.counters, {'release': 3, 'reopen': 3, 'custom': 7})
 		self.assertEqual(act(self.flows, reopened, 'reopen', target=Target(stage='nurture')).decision, 'rejected')
 
 	def test_assign_before_guard_recipient_limit(self):
@@ -89,6 +118,46 @@ class CoreTests(unittest.TestCase):
 		self.assertEqual(act(self.flows, changed(self.item, tasks=(done,)), 'assign').rejection.code, 'task.inactive')
 		sales = act(self.flows, self.item, 'move', target=Target(stage='sales')).patch.item
 		self.assertEqual(act(self.flows, sales, 'assign').rejection.code, 'queue.assign')
+
+	def test_assign_does_not_replace_recipient_with_actor(self):
+		context = ctx(host_data={'owned_count': {'alice': 0}, 'recipient': ''})
+		with self.subTest(guard='holding_limit'):
+			with self.assertRaises(InputContractError):
+				act(self.flows, self.item, 'assign', context)
+		with self.subTest(guard=None):
+			config = definition()
+			config['guards'] = []
+			flows = loaded(config=config)
+			result = act(flows, create(flows).patch.item, 'assign', context)
+			self.assertEqual(result.patch.item.tasks[0].owner, '')
+
+	def test_empty_target_flow_is_not_replaced_with_current_flow(self):
+		with self.subTest(source='request'):
+			with self.assertRaises(InputContractError):
+				act(self.flows, self.item, 'move', target=Target(flow='', stage='sales'))
+		with self.subTest(source='configuration'):
+			config = definition()
+			config['stages'][0]['outcome']['config']['需销售跟进']['move']['flow'] = ''
+			with self.assertRaises(FlowConfigError):
+				engine().load_flows([config])
+
+	def test_test_helpers_do_not_replace_invalid_empty_inputs(self):
+		with self.subTest(input='config'):
+			with self.assertRaises(FlowConfigError):
+				loaded(config={})
+		with self.subTest(input='context'):
+			with self.assertRaises(InputContractError):
+				create(self.flows, context={})
+
+	def test_optional_strings_are_not_treated_as_missing(self):
+		with self.subTest(field='item_id'):
+			with self.assertRaises(InputContractError):
+				act(self.flows, self.item, 'claim', item_id='')
+		with self.subTest(field='outcome'):
+			config = definition()
+			config['stages'][0]['outcome']['config']['废弃'] = {'close': ''}
+			with self.assertRaises(FlowConfigError):
+				engine().load_flows([config])
 
 	def test_rejection_has_no_outputs(self):
 		result = act(self.flows, self.item, 'claim', ctx(tags=frozenset()))

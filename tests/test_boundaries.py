@@ -1,7 +1,7 @@
 import unittest
 
 from axc_relay_engine import (
-	Decision, EmptyConfig, FlowConfigError, InputContractError, NeedModel, PickCandidate, Plugin,
+	Decision, EmptyConfig, FlowConfigError, InputContractError, PickCandidate, Plugin,
 	PluginContractError, Rejection, Request,
 )
 from axc_relay_engine.state import changed
@@ -50,12 +50,6 @@ class IsolatedGuard(RejectClose):
 			call.item.attributes['changed_by_plugin'] = True
 		return Decision(value=True)
 
-class UndeclaredModel(FixedEntry):
-	name = 'undeclared_model'
-
-	def decide(self, call):
-		return NeedModel(request_id='undeclared', model='m', prompt='?', response_schema={})
-
 class BoundaryTests(unittest.TestCase):
 	def test_derived_rejection_rolls_back_submit(self):
 		config = definition()
@@ -88,15 +82,12 @@ class BoundaryTests(unittest.TestCase):
 		with self.assertRaises(InputContractError):
 			act(flows, item, 'claim', ctx(host_data={}))
 
-	def test_unmatched_entry_and_undeclared_model(self):
+	def test_unmatched_entry(self):
 		config = definition()
 		config['entry']['plugin'] = 'unmatched_entry'
 		flows = loaded(UnmatchedEntry, config=config)
 		self.assertIsNone(flows.route_entry(['lead_a'], {}, ctx()))
 		self.assertEqual(create(flows).rejection.code, 'entry.unmatched')
-		config['entry']['plugin'] = 'undeclared_model'
-		with self.assertRaises(PluginContractError):
-			create(loaded(UndeclaredModel, config=config))
 
 	def test_entry_must_declare_reachable_stage(self):
 		config = definition()
@@ -145,13 +136,3 @@ class BoundaryTests(unittest.TestCase):
 				mutation(config)
 				with self.assertRaises(FlowConfigError):
 					engine().load_flows([config])
-
-	def test_rescue_cross_flow_checks_target_timer_models(self):
-		from tests.test_pending import HostModelTimer
-		first, second = definition('pick_next'), definition('pick_any')
-		second['flow_key'] = 'second'
-		second['queues'] = second['queues'][:2]
-		second['timers'] = [spec('host_model_timer')]
-		first['queues'][2]['reopen']['config']['target']['flow'] = 'second'
-		with self.assertRaises(FlowConfigError):
-			engine(HostModelTimer).load_flows([first, second])

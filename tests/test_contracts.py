@@ -47,6 +47,14 @@ class TimerTests(unittest.TestCase):
 		with self.assertRaises(PluginContractError):
 			apply_commands(self.item, [self.command('cancel', due_at=NOW)], NOW)
 
+	def test_empty_task_reference_does_not_target_work_item(self):
+		command = TimerCommand(operation='set', timer_key='empty_reference', task_key='', due_at=NOW,
+			action=TimerAction(primitive='close', outcome='disposed'))
+		with self.assertRaises(PluginContractError):
+			apply_commands(self.item, (command,), NOW)
+		item_timer = command.model_copy(update={'task_key': None})
+		self.assertEqual(apply_commands(self.item, (item_timer,), NOW).timers[0].timer_key, 'empty_reference')
+
 	def test_closed_set_resume_rejected(self):
 		closed = act(self.flows, self.item, 'close', outcome='disposed').patch.item
 		with self.assertRaises(PluginContractError):
@@ -95,7 +103,5 @@ class InvariantTests(unittest.TestCase):
 
 	def test_unavailable_result_shapes(self):
 		from pydantic import ValidationError
-		with self.assertRaises(ValidationError):
-			ActionResult(decision='pending')
 		with self.assertRaises(ValidationError):
 			ActionResult(decision='rejected')

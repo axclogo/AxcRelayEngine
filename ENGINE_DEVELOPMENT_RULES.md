@@ -57,8 +57,17 @@ After an error is reported, first verify whether it is a real bug. Once confirme
 机制归引擎，策略归插件，副作用归宿主。流程配置只选择已注册插件与配置参数。
 Mechanisms belong to the engine, policies to plugins, and side effects to the host. Flow definitions select registered plugins and configuration only.
 
-所有插件均为同步纯函数，不访问网络、文件、数据库或时钟。模型由宿主调用，引擎只返回 pending 请求并在答复后完整重算。
-All plugins are synchronous pure functions with no network, file, database or clock access. The host calls models; the engine returns pending requests and recomputes after answers.
+规则插件均为同步纯函数，不访问网络、文件、数据库或时钟。新增 processor 设计在宿主侧执行任务，不能放入 decide、试算或数据库事务锁内。
+Rule plugins are synchronous pure functions with no network, file, database or clock access. The proposed processor protocol runs tasks on the host side, outside decide, dry runs and database transaction locks.
+
+电销派单与回传属于同一处理插件；effect 只声明提交后的通知和同步。转移目标由入口决定，是否审批与冻结归 move 的 guard；冻结、恢复和审批后的原子执行归核心协调，宿主提供事务与权威数据。
+Dispatch and callbacks belong to one processor; effects describe post-commit notifications and synchronization. Entry points choose transfer targets, move guards require approval and freezing, and the core coordinates atomic execution using host-provided transactions and authoritative data.
+
+外部任务已受理与人工审批等待不得混为一种状态。处理结果先保存，再重算提交或等待审批，不能因重算再次拨号或派单。新设计尚未实现，文档更新不构成代码实现授权。
+Keep external task acceptance and human approval distinct. Save processing results before resubmission or approval; recomputation must not redispatch tasks. These extensions remain unimplemented, and documentation changes do not authorize implementation.
+
+冻结暂停新派单与业务提交，不自动取消在途处理或丢掉回传。审批驳回终结本份提交提议，不自动重提；解除冻结不能依赖外部取消、通知或业务 guard。回调结果与提交结局需明确区分，业务变更和提交回执同事务保存。
+Freezing defers new dispatch and business submission without discarding in-flight results. Rejection ends that submission proposal without automatic resubmission. Thawing must not depend on external cancellation, notifications, or business guards. Persist business changes and submission receipts atomically.
 
 条件求值只依赖 axc_eval，不实现条件语言，不伪造依赖。契约使用 pydantic strict 与 extra=forbid。
 Condition evaluation uses axc_eval exclusively. Do not implement a condition language or fake the dependency. Use strict pydantic contracts with extra=forbid.
@@ -79,7 +88,7 @@ These rules apply to every developer and AI. Simplicity means fulfilling the con
 | --- | --- | --- |
 | 缺失值被掩盖 | 区分缺键、显式 None、合法空值和契约声明的默认值。必需来源缺失直接报错；条件语义交给真实 AxcEval | 用 `.get()`、`or`、异常捕获把必需数据缺失变成空值、零、未命中或放行。不是禁止所有 `.get()`，而是禁止用它掩盖错误 |
 | 校验范围过大 | 明确检查所保护的不变量、适用对象和实际冲突范围，同时验证合法组合仍能执行 | 为方便检查扩大禁用范围；例如仅因两个流程都声明 follow_deadline 就禁止它们接力。也不能为了通过测试删掉真正必要的计时冲突检查 |
-| 只检查入口或单个插件 | 沿请求追到返回结果，检查前置决定、guard、原语、派生动作、目标阶段、计时、投影和效果中实际会调用的插件 | 只检查被领取队列，漏掉领取后的其他任务投影；也不能简单禁止整个 FlowSet 使用 AI 来回避路径遗漏 |
+| 只检查入口或单个插件 | 沿请求追到返回结果，检查前置决定、guard、原语、派生动作、目标阶段、计时、投影和效果中实际会调用的插件 | 只检查被领取队列，漏掉领取后的其他任务投影 |
 | 修复变成扩建 | 在已有职责所在处修改；错误直接暴露。优先删除错误限制或复用现有机制 | 顺手增加状态机框架、全局扫描框架、兼容分支、重试、默认值策略、版本字段或备用执行路径；没有当前需求就不新增机制 |
 | 用实现定义正确性 | 从契约和业务场景推导预期；发现旧测试断言错误行为时，改掉错误断言并补正确回归 | 因为现有代码这样做、旧测试这样写，就保留错误行为；不能新增开关同时支持新旧错误写法 |
 | 在文档里事后合理化 | 对真正的契约冲突先记录原文、原因、影响和最小建议，按 AGENTS.md 确认后再改。普通实现细节自行处理 | 把实现自行增加的限制写进交付说明，就宣称符合契约；或把每个正常实现细节都变成用户审批事项 |

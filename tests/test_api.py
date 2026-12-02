@@ -56,10 +56,13 @@ class ApiTests(unittest.TestCase):
 		plans = flows.plan_intake('leads', {'key': 'lead', 'attributes': {'source': 'test'}}, ctx())
 		result = flows.resolve_intake(plans[0], ['existing'], ctx())
 		self.assertEqual(result.patch.item.attributes, {'source': 'test'})
+		self.assertEqual(result.patch.item.counters, {'release': 0, 'reopen': 0})
 		config['merge'] = spec('host_merge')
 		flows = loaded(HostIntake, HostMerge, config=config)
 		self.assertEqual(flows.resolve_intake(plans[0], ['existing'], ctx()).item_id, 'existing')
-		self.assertEqual(flows.resolve_intake(plans[0], [], ctx()).decision, 'accepted')
+		created = flows.resolve_intake(plans[0], [], ctx())
+		self.assertEqual(created.decision, 'accepted')
+		self.assertEqual(created.patch.item.counters, {'release': 0, 'reopen': 0})
 
 	def test_available_actions_display_and_exact_submission(self):
 		flows = loaded()

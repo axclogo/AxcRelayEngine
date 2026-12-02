@@ -22,7 +22,6 @@ class EngineContext(Contract):
 	actor: Actor
 	now: AwareDatetime
 	host_data: Mapping[str, Any] = Field(default_factory=dict)
-	ai_answers: Mapping[str, dict] = Field(default_factory=dict)
 
 class Target(Contract):
 	flow: str | None = None
@@ -121,26 +120,15 @@ class Rejection(Contract):
 	reason: str
 	details: dict[str, Any] = Field(default_factory=dict)
 
-class NeedModel(Contract):
-	request_id: str
-	model: str
-	prompt: str
-	response_schema: dict[str, Any]
-
-class ModelRequests(Contract):
-	model_requests: tuple[NeedModel, ...]
-
 class Decision(Contract):
 	value: Any
 	rule_ref: str | None = None
-	ai_answers: dict[str, dict] = Field(default_factory=dict)
 
 class Evidence(Contract):
 	plugin: str
 	slot: Slot
 	rule_ref: str | None = None
 	rule_snapshot: dict[str, Any]
-	ai_answers: dict[str, dict] = Field(default_factory=dict)
 
 class Record(Contract):
 	item_id: str
@@ -191,22 +179,19 @@ class ItemPatch(Contract):
 	item: WorkItem
 
 class ActionResult(Contract):
-	decision: Literal['accepted', 'rejected', 'pending']
+	decision: Literal['accepted', 'rejected']
 	rejection: Rejection | None = None
 	patch: ItemPatch | None = None
 	records: tuple[Record, ...] = ()
 	timers: tuple[TimerCommand, ...] = ()
 	effects: tuple[Effect, ...] = ()
 	candidates: tuple[Candidate, ...] = ()
-	model_requests: tuple[NeedModel, ...] = ()
 
 	@model_validator(mode='after')
 	def check_decision(self):
 		changes = self.patch or self.records or self.timers or self.effects or self.candidates
 		if self.decision != 'accepted' and changes:
-			raise ValueError('Rejected and pending results cannot contain changes')
-		if (self.decision == 'pending') != bool(self.model_requests):
-			raise ValueError('Only pending results require model requests')
+			raise ValueError('Rejected results cannot contain changes')
 		if (self.decision == 'rejected') != (self.rejection is not None):
 			raise ValueError('Only rejected results require a rejection')
 		return self

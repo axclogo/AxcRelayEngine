@@ -3,26 +3,11 @@ from datetime import timedelta
 from typing import Literal
 
 from axc_relay_engine import (
-	Completion, Contract, Decision, EmptyConfig, InputContractError, NeedModel, Outcome, Plugin, PluginContractError,
-	Rejection, Request, Task, TaskSpec, Target, TimerAction, TimerCommand, WorkItem,
+	Completion, Contract, Decision, EmptyConfig, InputContractError, Outcome, Plugin, PluginContractError,
+	Rejection, Request, TaskSpec, Target, TimerAction, TimerCommand,
 )
-from axc_relay_engine.testing import NOW, act, create, ctx, definition, loaded, spec
+from axc_relay_engine.testing import act, create, ctx, definition, loaded, spec
 from tests.test_scheduling import HostCompletion, HostGroup
-
-class ModelTasks(Plugin):
-	name = 'edge_model_tasks'
-	slot = 'stage_tasks'
-	config_schema = EmptyConfig
-
-	@property
-	def uses_model(self):
-		return True
-
-	def queues(self):
-		return ('nurture_pool',)
-
-	def decide(self, call):
-		return NeedModel(request_id='x', model='m', prompt='p', response_schema={})
 
 class EmptyTasks(Plugin):
 	name = 'edge_empty_tasks'
@@ -48,18 +33,6 @@ class RejectAssign(Plugin):
 
 	def decide(self, call):
 		return Decision(value=Rejection(plugin=self.name, code='assign.reject', reason='no'))
-
-class ModelForm(Plugin):
-	name = 'edge_model_form'
-	slot = 'form'
-	config_schema = EmptyConfig
-
-	@property
-	def uses_model(self):
-		return True
-
-	def decide(self, call):
-		return NeedModel(request_id='x', model='m', prompt='p', response_schema={})
 
 class BadCompletion(Plugin):
 	name = 'edge_bad_completion'
@@ -154,11 +127,6 @@ def multi_config(completion, outcome):
 class ExecutionEdgeTests(unittest.TestCase):
 	def test_stage_task_contract_errors(self):
 		config = single_config()
-		config['stages'][0]['tasks'] = spec('edge_model_tasks')
-		flows = loaded(ModelTasks, config=config)
-		result = flows.act(None, Request(action='create', item_id='pending', flow_key='lead_a'), ctx())
-		self.assertEqual(result.decision, 'pending')
-		config = single_config()
 		config['stages'][0]['tasks'] = spec('edge_empty_tasks')
 		flows = loaded(EmptyTasks, config=config)
 		with self.assertRaises(PluginContractError):
@@ -169,30 +137,12 @@ class ExecutionEdgeTests(unittest.TestCase):
 		with self.assertRaises(PluginContractError):
 			create(flows)
 
-	def test_stay_pending_when_new_task_group_needs_model(self):
-		config = single_config()
-		config['stages'][0]['tasks'] = spec('edge_model_tasks')
-		config['stages'][0]['form'] = spec('schema_form', fields=[], results=['继续'])
-		config['stages'][0]['outcome'] = {'plugin': 'result_map', 'config': {'继续': 'stay'}}
-		flows = loaded(ModelTasks, config=config)
-		item = WorkItem(item_id='stay', flow_key='lead_a', stage_key='nurture', status='open',
-			tasks=(Task(task_key='t', queue_key='nurture_pool', status='owned', owner='alice', enqueued_at=NOW),))
-		result = flows.act(item, Request(action='submit', task_key='t', result_key='继续'),
-			ctx('alice', tags=frozenset({'培育'})))
-		self.assertEqual(result.decision, 'pending')
-
-	def test_assign_rejection_form_pending_and_close_outcome(self):
+	def test_assign_rejection_and_close_outcome(self):
 		config = definition()
 		config['queues'][0]['assign'] = spec('edge_reject_assign')
 		flows = loaded(RejectAssign, config=config)
 		item = create(flows).patch.item
 		self.assertEqual(act(flows, item, 'assign').rejection.code, 'assign.reject')
-		config = definition()
-		config['stages'][0]['form'] = spec('edge_model_form')
-		flows = loaded(ModelForm, config=config)
-		item = act(flows, create(flows).patch.item, 'claim', ctx(tags=frozenset({'培育'}))).patch.item
-		result = act(flows, item, 'submit', ctx(tags=frozenset({'培育'})), result_key='继续')
-		self.assertEqual(result.decision, 'pending')
 		flows = loaded()
 		item = create(flows).patch.item
 		with self.assertRaises(InputContractError):

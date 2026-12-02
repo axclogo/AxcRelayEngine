@@ -38,10 +38,7 @@ class PluginRegistry:
 			config = plugin.config_schema.model_validate(deepcopy(spec.config), strict=True)
 		except ValidationError as error:
 			raise FlowConfigError(f'{plugin.name}: {error}') from error
-		instance = plugin(config)
-		if slot == 'guard' and instance.uses_model:
-			raise FlowConfigError(f'guard cannot use models: {plugin.name}')
-		return instance
+		return plugin(config)
 
 	def list_plugin_config_schemas(self):
 		return {name: plugin.config_schema.model_json_schema() for name, plugin in self._plugins.items()}

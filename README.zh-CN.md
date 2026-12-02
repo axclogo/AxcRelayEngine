@@ -6,7 +6,9 @@
 
 项目原则：**代码是负债，功能是价值。简单、稳定、不易出错。** 不引入状态机框架、内部消息队列、后台调度或业务版本字段。
 
-当前已实现九个原语、插件执行顺序、多任务汇总、不变量、日志、计时、流程加载、候选投影、领取、挽回、接入和两段式 AI pending。已提供十四个预置插件，其中四个条件插件直接调用 AxcEval 0.3.0；阶段 1、2 的插件范围已完成。
+当前已实现九个原语、插件执行顺序、多任务汇总、不变量、日志、计时、流程加载、候选投影、领取、挽回和接入。已提供十四个预置插件，其中四个条件插件直接调用 AxcEval 0.4.0 的 `matches`；阶段 1、2 的插件范围已完成。
+
+processor、审批转移和冻结目前只有设计，尚未实现。新工作项的 release/reopen 计数明确初始化为 0，已有快照不补值。实现范围、复审结果与未解决事项见 [交付说明](docs/DELIVERY.md)，不能把已有测试通过理解为完整设计已验收。
 
 ## 运行
 
@@ -19,7 +21,7 @@ uv run python -m examples.minimal
 uv run python -m examples.scrm
 ```
 
-当前从仓库运行，不制作发布制品。直接依赖为 pydantic 与 `axc_eval` 0.3.0；AxcEval 从 GitHub Release 按平台锁定 wheel（macOS arm64、Linux x86_64/aarch64），不发布到 PyPI。
+当前从仓库运行，不制作发布制品。直接依赖为 pydantic 与 `axc_eval` 0.4.0；AxcEval 从 GitHub Release 按平台锁定 wheel（macOS arm64、Linux x86_64/aarch64），不发布到 PyPI。
 
 ## 使用
 
@@ -37,7 +39,6 @@ result = flows.act(item, request, ctx)
 
 - `accepted`：宿主在事务中保存 `result.patch.item`、日志、计时指令、效果和新的候选集合。
 - `rejected`：业务拒绝，读取 `rejection`；没有可提交变更。
-- `pending`：宿主执行 `model_requests`，将答复按 request_id 放入 `ctx.ai_answers`，用同一请求和权威工作项重新调用；没有中间状态需要保存。
 
 引擎不持有数据库里的工作项。`pick_next` 接收 `PickCandidate(candidate=候选, item=当前工作项)`；候选标签会在执行时重新检查。候选结果是该工作项的完整当前集合，宿主按工作项替换索引，空集合删除旧候选。
 
@@ -45,7 +46,7 @@ result = flows.act(item, request, ctx)
 
 已实现：`tag_eligibility`、`holding_limit`、`release_cooldown`、`schema_form`、`result_map`、`single_task`、`follow_deadline`、`fifo`、`priority_aging`、`emit_events`、`condition_entry`、`condition_outcome`、`condition_reopen`、`actor_condition`。
 
-四个条件插件都直接调用 AxcEval：`rule` 走 `matches`；`condition_entry`、`condition_outcome`、`condition_reopen` 还可用 `decision` 走 `evaluate_decision` 的两段式 pending。字段目录、字段来源、模型白名单和拒绝语义见 [docs/API.md](docs/API.md)。
+四个条件插件都用 AxcEval `matches` 求值 `rule`。AxcEval 0.4.0 删除了 AI 判断接口，引擎因此没有模型 pending 流程。字段目录、字段来源和拒绝语义见 [docs/API.md](docs/API.md)。
 
 ## 文档
 

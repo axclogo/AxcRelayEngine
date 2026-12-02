@@ -17,9 +17,6 @@ class Plugin:
 	def __init__(self, config):
 		self.config = config
 
-	@property
-	def uses_model(self) -> bool:
-		return False
 
 	def targets(self) -> tuple[Target, ...]:
 		return ()

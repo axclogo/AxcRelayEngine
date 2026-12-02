@@ -86,7 +86,7 @@ def pick(flows, item, ctx):
 def scenario():
 	flows = load_flows()
 	nurture, sales = context('alice', ['培育']), context('bob', ['销售'])
-	rescuer = context('carol', ['挽回'])
+	rescuer = context('carol', ['挽回'], NOW + timedelta(hours=24))
 
 	created = flows.act(None, Request(action='create', item_id='lead-1', flow_key='lead_a',
 		attributes={'source': 'douyin'}), nurture)

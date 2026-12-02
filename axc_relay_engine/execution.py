@@ -2,7 +2,7 @@ from axc_relay_engine.contracts import ActionResult, ItemPatch, PluginCall, Reje
 from axc_relay_engine.errors import FlowConfigError, InputContractError, PluginContractError
 from axc_relay_engine.preconditions import check_action, check_owner, rejected
 from axc_relay_engine.runtime import Calls
-from axc_relay_engine.state import changed, check_item, find_task, make_tasks, record, replace_task
+from axc_relay_engine.state import changed, check_item, find_task, find_timer, make_tasks, record, replace_task
 from axc_relay_engine.timing import apply_commands, cancellations
 
 class Execution:
@@ -39,7 +39,7 @@ class Execution:
 			self.fire(action)
 			return
 		action = self.prepare(action)
-		if self.rejection or self.calls.requests:
+		if self.rejection:
 			return
 		self.rescue_claim = pickup == 'rescue'
 		queue = self.guard_queue
@@ -49,18 +49,14 @@ class Execution:
 			return
 		before, source = self.item, self.flow
 		self.mutate(action)
-		if self.calls.requests:
-			return
+		self.facts.append((source, before, self.item, action, queue))
 		if action.primitive == 'submit':
 			self.after_submit(action)
-		self.facts.append((source, before, self.item, action, queue))
 
 	def prepare(self, action):
 		primitive, flow = action.primitive, self.flow
 		if primitive == 'create':
 			stage = self.calls.invoke(flow.one('', 'entry'), self.call(action, data=self.request.attributes))
-			if self.calls.requests:
-				return action
 			if stage is None:
 				self.rejection = rejected('entry.unmatched', '入口条件未命中')
 				return action
@@ -80,6 +76,11 @@ class Execution:
 				self.rejection = value
 			elif value:
 				action = changed(action, result_key=value.result_key, form_values=value.form_values)
+		elif primitive == 'timer_fire':
+			action = changed(action, trigger='timer')
+			timer = find_timer(self.item, action.task_key, self.request.timer_key)
+			if timer is None or timer.due_at is None or timer.due_at != self.request.due_at or timer.due_at > self.ctx.now:
+				self.rejection = rejected('timer.stale', '计时回调已失效或尚未到期')
 		if action.target:
 			self.flow_set.target(flow, action.target)
 		if primitive == 'close' and action.outcome not in flow.definition.outcomes:
@@ -92,7 +93,7 @@ class Execution:
 		stage = self.item.stage_key if self.item else (action.target.stage if action.target else None)
 		if action.primitive == 'claim' and not self.rescue_claim:
 			tags = self.calls.invoke(self.flow.one(queue, 'eligibility'), self.call(action))
-			if tags is not None and not tags.issubset(self.ctx.actor.tags):
+			if not tags.issubset(self.ctx.actor.tags):
 				self.rejection = rejected('queue.eligibility', '操作人不具备队列资格标签')
 		for plugin in self.flow.chain('guard', stage, queue):
 			if partial and not plugin.accepts_partial:
@@ -110,13 +111,14 @@ class Execution:
 		primitive = action.primitive
 		if primitive == 'create':
 			self.item = WorkItem(item_id=self.request.item_id, flow_key=self.request.flow_key,
-				stage_key=action.target.stage, status='open', attributes=self.request.attributes)
+				stage_key=action.target.stage, status='open', attributes=self.request.attributes,
+				counters={'release': 0, 'reopen': 0})
 			self.enter(action.target)
 		elif primitive in ('move', 'reopen'):
 			self.cancel_group(action)
 			counters = dict(self.item.counters)
 			if primitive == 'reopen':
-				counters['reopen'] = counters.get('reopen', 0) + 1
+				counters['reopen'] += 1
 			self.item = changed(self.item, status='open', outcome=None, closed_at=None, counters=counters)
 			self.enter(action.target)
 		elif primitive == 'close':
@@ -125,7 +127,7 @@ class Execution:
 		else:
 			self.mutate_task(action)
 		self.records.append(record(before, self.item, action, self.ctx, self.calls.evidence))
-		if primitive in ('create', 'move', 'reopen') and not self.calls.requests:
+		if primitive in ('create', 'move', 'reopen'):
 			for task in self.item.tasks:
 				self.records.append(record(before, self.item, changed(action, task_key=task.task_key),
 					self.ctx, self.calls.evidence))
@@ -135,8 +137,6 @@ class Execution:
 		self.item = changed(self.item, flow_key=flow.definition.flow_key, stage_key=stage.key)
 		plugin = flow.one(stage.key, 'stage_tasks')
 		specs = self.calls.invoke(plugin, self.call())
-		if specs is None:
-			return
 		if not specs or (not plugin.multiple_tasks and len(specs) != 1):
 			raise PluginContractError('stage_tasks returned an invalid task count')
 		if any(spec.queue not in plugin.queues() for spec in specs):
@@ -156,10 +156,11 @@ class Execution:
 	def mutate_task(self, action):
 		task = find_task(self.item, action.task_key)
 		if action.primitive in ('claim', 'assign'):
-			task = changed(task, status='owned', owner=action.recipient or self.ctx.actor.key)
+			owner = action.recipient if action.primitive == 'assign' else self.ctx.actor.key
+			task = changed(task, status='owned', owner=owner)
 		elif action.primitive == 'release':
 			counters = dict(self.item.counters)
-			counters['release'] = counters.get('release', 0) + 1
+			counters['release'] += 1
 			self.item = changed(self.item, counters=counters)
 			task = changed(task, status='waiting', owner=None, timers=(), enqueued_at=self.ctx.now,
 				last_released_by=task.owner, last_released_at=self.ctx.now)
@@ -171,22 +172,20 @@ class Execution:
 		flow, stage = self.flow, self.item.stage_key
 		if flow.multiple(stage):
 			completion = self.calls.invoke(flow.one(stage, 'completion'), self.call(action))
-			if completion is None or not completion.complete:
+			if not completion.complete:
 				return
 			if completion.result_key is None:
 				raise PluginContractError('Completed task groups require a result key')
 			action = changed(action, result_key=completion.result_key)
 		plugin = flow.one(stage, 'outcome')
 		outcome = self.calls.invoke(plugin, self.call(action))
-		if outcome is None:
-			return
 		if outcome.primitive == 'stay':
 			if not flow.multiple(stage):
 				self.stay(action)
 			return
 		if flow.multiple(stage) and outcome.primitive == 'release':
 			raise PluginContractError('Multi-task outcomes cannot release')
-		if outcome.outcome and outcome.outcome not in flow.definition.outcomes:
+		if outcome.outcome is not None and outcome.outcome not in flow.definition.outcomes:
 			raise PluginContractError('outcome returned an undeclared outcome')
 		if outcome.target and outcome.target not in plugin.targets():
 			raise PluginContractError('outcome returned an undeclared target')
@@ -198,48 +197,39 @@ class Execution:
 		before = self.item
 		owner = find_task(self.item, action.task_key).owner
 		self.enter(Target(stage=self.item.stage_key))
-		if self.calls.requests:
-			return
 		task = changed(self.item.tasks[0], status='owned', owner=owner)
 		self.item = replace_task(self.item, task)
 		self.records.append(record(before, self.item, changed(action, task_key=task.task_key),
 			self.ctx, self.calls.evidence))
 
 	def fire(self, action):
-		action = changed(action, trigger='timer')
-		target = find_task(self.item, action.task_key) if action.task_key else self.item
-		timers = target.timers if target else ()
-		timer = next((timer for timer in timers if timer.timer_key == self.request.timer_key), None)
-		if timer is None or timer.due_at is None or timer.due_at != self.request.due_at or timer.due_at > self.ctx.now:
-			self.rejection = rejected('timer.stale', '计时回调已失效或尚未到期')
+		action = self.prepare(action)
+		if self.rejection:
 			return
 		self.guards(action)
 		if self.rejection:
 			return
+		target = find_task(self.item, action.task_key) if action.task_key is not None else self.item
+		timer = find_timer(self.item, action.task_key, self.request.timer_key)
 		before = self.item
 		target = changed(target, timers=tuple(value for value in target.timers if value.timer_key != timer.timer_key))
-		self.item = replace_task(self.item, target) if action.task_key else target
+		self.item = replace_task(self.item, target) if action.task_key is not None else target
 		self.records.append(record(before, self.item, action, self.ctx, self.calls.evidence))
 		derived = self.flow_set.derived_action(self.flow, timer.action.primitive, target=timer.action.target,
 			outcome=timer.action.outcome, task_key=action.task_key, result_key=timer.action.result_key,
 			form_values=timer.action.form_values)
 		source = self.flow
-		self.execute(changed(derived, trigger='timer'))
 		self.facts.append((source, before, self.item, action, None))
+		self.execute(changed(derived, trigger='timer'))
 
 	def finish(self):
 		if self.rejection:
 			return ActionResult(decision='rejected', rejection=self.rejection)
-		if self.calls.requests:
-			return ActionResult(decision='pending', model_requests=tuple(self.calls.requests.values()))
 		commands = self.run_chains('timer')
-		if not self.calls.requests:
-			self.item = apply_commands(self.item, commands, self.ctx.now)
+		self.item = apply_commands(self.item, commands, self.ctx.now)
 		projection = self.flow_set._project(self.item, self.ctx, self.calls)
 		self.records = [changed(value, decided_by=tuple(self.calls.evidence)) for value in self.records]
 		effects = self.run_chains('effect')
-		if self.calls.requests:
-			return ActionResult(decision='pending', model_requests=tuple(self.calls.requests.values()))
 		check_item(self.item, self.flow_set._flows, PluginContractError)
 		records = tuple(changed(value, decided_by=tuple(self.calls.evidence)) for value in self.records)
 		return ActionResult(decision='accepted', patch=ItemPatch(item=self.item), records=records,
@@ -283,5 +273,5 @@ class Execution:
 				raise PluginContractError('Task-action timers require a task')
 			if command.action.target and command.action.target not in plugin.targets():
 				raise PluginContractError('Timer returned an undeclared target')
-			if command.action.outcome and command.action.outcome not in self.flow.definition.outcomes:
+			if command.action.outcome is not None and command.action.outcome not in self.flow.definition.outcomes:
 				raise PluginContractError('Timer returned an undeclared outcome')
